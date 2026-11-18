@@ -3,8 +3,12 @@ import { createMockClient } from './mockClient';
 import { freshDB } from './db';
 import { inspector } from '../inspector';
 import { ApiError } from '../client';
+import { modelInput, quote } from '../../domain/engine';
+import { FEATURE_PRICES, MODELS, SAP_LPP } from '../../domain/seed';
+import { moveMilestone } from '../../domain/timeline';
 
 const mk = () => createMockClient({ db: freshDB(), persist: false, latency: () => 0 });
+const vl = MODELS.find((m) => m.id === 'M-VL18')!;
 
 describe('mock API', () => {
   beforeEach(() => inspector.clear());
@@ -23,10 +27,68 @@ describe('mock API', () => {
     await api.login('rahul');
     await expect(api.allocate('REQ-2611-022', 'ritika')).rejects.toMatchObject({ status: 403 });
     await expect(api.commodities('aicm')).rejects.toBeInstanceOf(ApiError);
+    await expect(api.versions()).rejects.toMatchObject({ status: 403 });
     await api.login('ritika');
     await expect(api.saveVersion('REQ-2610-008', {} as never)).rejects.toMatchObject({ status: 403 });
-    await expect(api.chassis('I3')).rejects.toMatchObject({ status: 403 });
+    await expect(api.chassis('i2')).rejects.toMatchObject({ status: 403 });
+    await expect(api.sapLpp(['PCB-MGM-I470'])).rejects.toMatchObject({ status: 403 });
+    await expect(api.saveInternal('REQ-2611-019', { iEva: 'x' })).rejects.toMatchObject({ status: 403 });
     expect(inspector.getState().log[0].status).toBe(403);
+  });
+
+  it('hides internal rows, change-point costs and part prices from roles other than Costing', async () => {
+    const api = mk();
+    await api.login('ritika');
+    const r = (await api.requests()).find((x) => x.id === 'REQ-2611-024')!;
+    expect(r.spec.iEva).toBeUndefined();
+    expect(r.ref).toEqual({ evWall: 0.24, cdWall: 0.24 });
+    const dk = (await api.requests()).find((x) => x.id === 'REQ-2611-014')!;
+    expect(dk.changes[0]).not.toHaveProperty('cost');
+    await api.login('vivek');
+    const full = (await api.requests()).find((x) => x.id === 'REQ-2611-014')!;
+    expect(full.changes[0].cost).toBe(-210);
+    expect(full.spec.iEva).toBeTruthy();
+  });
+
+  it('never shows internal rows in the change log, or quoted prices in the timeline, to other roles', async () => {
+    const api = mk();
+    await api.login('vivek');
+    await api.saveInternal('REQ-2611-019', { iEva: 'secret evap summary' });
+    expect((await api.requests()).find((x) => x.id === 'REQ-2611-019')!.specLog.some((l) => l.k === 'iEva')).toBe(true);
+    await api.login('ritika');
+    const r = (await api.requests()).find((x) => x.id === 'REQ-2611-019')!;
+    expect(r.specLog.some((l) => l.k.startsWith('i') && /^i[A-Z]/.test(l.k))).toBe(false);
+    const all = await api.requests();
+    expect(all.flatMap((x) => x.hist).some((h) => /₹|@/.test(h.n ?? ''))).toBe(false);
+  });
+
+  it('rejects values that do not fit the field', async () => {
+    const api = mk();
+    await api.login('ritika');
+    await expect(api.saveSpec('REQ-2611-019', { fields: { capFL: 'lots' } })).rejects.toMatchObject({ status: 400 });
+    await expect(api.saveSpec('REQ-2611-019', { fields: { baseModel: 'M-DK18' } })).rejects.toMatchObject({ status: 400 });
+    await expect(api.saveSpec('REQ-2611-019', { fields: { ctlIduPc: 'CMP-GMCC-089A' } })).rejects.toMatchObject({ status: 400 });
+    await expect(api.saveSpec('REQ-2611-019', { fields: { capFL: 'TBD' } })).resolves.toBeTruthy();
+  });
+
+  it('drops a change point cost when R&D changes what the row says', async () => {
+    const api = mk();
+    await api.login('vivek');
+    const dk = (await api.requests()).find((x) => x.id === 'REQ-2611-014')!;
+    expect(dk.changes[0].cost).toBe(-210);
+    const db = (api as unknown as { _db(): { requests: { id: string; status: string; assignee: string }[] } })._db();
+    const raw = db.requests.find((x) => x.id === 'REQ-2611-014')!;
+    raw.status = 'RND'; raw.assignee = 'ritika';
+    await api.login('ritika');
+    const same = await api.saveSpec(dk.id, { changes: dk.changes.map(({ cost: _c, ...c }) => c) }); // eslint-disable-line @typescript-eslint/no-unused-vars
+    await api.login('vivek');
+    expect((await api.requests()).find((x) => x.id === dk.id)!.changes[0].cost).toBe(-210);
+    await api.login('ritika');
+    await api.saveSpec(dk.id, { changes: same.changes.map((c) => ({ ...c, to: 'Different panel' })) });
+    await api.login('vivek');
+    expect((await api.requests()).find((x) => x.id === dk.id)!.changes[0].cost).toBeNull();
+    await api.login('ritika');
+    await expect(api.saveSpec(dk.id, { changes: [same.changes[0], same.changes[0]] })).rejects.toMatchObject({ status: 400 });
   });
 
   it('runs the request workflow NEW → RND → SUBMITTED → APPROVED → COSTING → COSTED → SENT', async () => {
@@ -34,31 +96,113 @@ describe('mock API', () => {
     await api.login('rahul');
     const r = await api.createRequest({ model: 'M-VL18', via: 'Email', due: '2026-12-02', priority: 'Medium', note: 'x' });
     expect(r.status).toBe('NEW');
-    expect(r.id).toBe('REQ-2611-030');
+    expect(r.id).toBe('REQ-2611-031');
     await api.login('navdeep');
     expect((await api.allocate(r.id, 'ritika')).status).toBe('RND');
     await api.login('ritika');
-    const s = await api.saveSpec(r.id, { iseer: '4.3' });
+    const s = await api.saveSpec(r.id, { fields: { iseer: '4.3' } });
     expect(s.spec.iseer).toBe('4.3');
     expect(s.specLog).toHaveLength(1);
+    await expect(api.saveSpec(r.id, { fields: { iEva: 'hack' } })).rejects.toMatchObject({ status: 400 });
     expect((await api.submitSpec(r.id)).status).toBe('SUBMITTED');
     await api.login('navdeep');
     await expect(api.decide(r.id, false, '')).rejects.toMatchObject({ status: 400 });
     expect((await api.decide(r.id, true, '')).status).toBe('APPROVED');
     await api.login('vivek');
     expect((await api.startCosting(r.id, 'AICM')).status).toBe('COSTING');
-    const v = await api.saveVersion(r.id, { snap: freshDB().manual, excl: ['FAS'], total: 1, material: 1, source: 'AICM', basis: 'Q3-2026', note: '' });
+    const cur = (await api.requests()).find((x) => x.id === r.id)!;
+    const snap = freshDB().manual;
+    const want = quote({ spec: cur.spec, changes: cur.changes, parts: cur.parts }, { snap, lpp: SAP_LPP, features: FEATURE_PRICES });
+    const payload = { input: modelInput(vl), snap, lpp: {}, features: FEATURE_PRICES, priceMode: 'lpp' as const, material: 1, source: 'AICM' as const, basis: 'Q3-2026', note: '' };
+    await expect(api.saveVersion(r.id, { ...payload, total: 1 })).rejects.toMatchObject({ status: 409 });
+    const v = await api.saveVersion(r.id, { ...payload, total: want.total });
     expect(v.v).toBe(4);
+    expect(v.total).toBeCloseTo(want.total, 6);
+    // A frozen version reproduces its own total from what it stored.
+    expect(quote(v.input, { snap: v.snap, lpp: v.lpp, features: v.features }, { priceMode: v.priceMode }).total).toBeCloseTo(v.total, 6);
     await expect(api.sendMail(v.id, 'not-an-email')).rejects.toMatchObject({ status: 400 });
     expect((await api.sendMail(v.id, 'buyer@voltas.example')).status).toBe('SENT');
     expect((await api.requests()).find((x) => x.id === r.id)?.status).toBe('SENT');
+  });
+
+  it('a lead cannot approve the seeded 22K 5S INV while required fields are blank or a TBD has no owner', async () => {
+    const api = mk();
+    await api.login('navdeep');
+    await expect(api.decide('REQ-2611-024', true, '')).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/Condenser: Wall thickness/) });
+    expect((await api.decide('REQ-2611-024', false, 'Fill condenser wall and the R32 charge owner')).status).toBe('RETURNED');
+    await api.login('ritika');
+    await api.saveSpec('REQ-2611-024', { fields: { cdWall: '0.24', baseModel: 'M-CBU22K3S' }, tbd: { rfCharge: { owner: 'ritika', due: '2026-11-22' } } });
+    await api.submitSpec('REQ-2611-024');
+    await api.login('navdeep');
+    expect((await api.decide('REQ-2611-024', true, '')).status).toBe('APPROVED');
+  });
+
+  it('keeps costing entries when R&D edits the change point and new part lists', async () => {
+    const api = mk();
+    await api.login('ritika');
+    const r = (await api.requests()).find((x) => x.id === 'REQ-2611-019')!; // Godrej, RND, assigned to Ritika
+    const parts = [...r.parts, { id: 'NEW1', pc: 'GD-XTR', desc: 'Extra badge', make: 'Label vendor', qty: 2 }];
+    const out = await api.saveSpec(r.id, { parts, changes: [{ id: 'C1', label: 'Display', from: 'LED', to: 'Hidden LED' }] });
+    expect(out.parts).toHaveLength(r.parts.length + 1);
+    await expect(api.saveSpec(r.id, { parts: [{ id: 'x', pc: '', desc: '', make: '', qty: 1 }] })).rejects.toMatchObject({ status: 400 });
+    await expect(api.saveSpec(r.id, { tbd: { power: { owner: 'nobody', due: 'soon' } } })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('validates pictures', async () => {
+    const api = mk();
+    await api.login('ritika');
+    await expect(api.uploadPicture('REQ-2611-019', 'idu', 'data:text/html;base64,PHNjcmlwdD4=')).rejects.toMatchObject({ status: 400 });
+    await expect(api.uploadPicture('REQ-2611-019', 'idu', 'data:image/png;base64,' + 'A'.repeat(800_000))).rejects.toMatchObject({ status: 413 });
+    const ok = await api.uploadPicture('REQ-2611-019', 'idu', 'data:image/png;base64,iVBORw0KGgo=');
+    expect(ok.pics.idu).toMatch(/^data:image\/png/);
+  });
+
+  it('serves the model master, timelines, parts and LPP; validates timeline edits', async () => {
+    const api = mk();
+    await api.login('navdeep');
+    const mm = await api.models();
+    expect(mm.models.filter((m) => m.scheduleRow)).toHaveLength(6);
+    const t = mm.timelines['M-CBU12K3S-A'];
+    expect(t[1].date).toBe('2025-06-30');
+    const moved = moveMilestone(t, 1, '2025-07-05');
+    expect(moved[2].date).toBe('2025-07-12');
+    expect((await api.saveTimeline('M-CBU12K3S-A', moved))[2].date).toBe('2025-07-12');
+    await expect(api.saveTimeline('M-CBU12K3S-A', moved.slice(1))).rejects.toMatchObject({ status: 400 });
+    expect((await api.parts()).some((p) => p.make === 'Megmeet')).toBe(true);
+    await api.login('vivek');
+    const lpp = await api.sapLpp(['PCB-MGM-I470', 'UNKNOWN']);
+    expect(Object.keys(lpp)).toEqual(['PCB-MGM-I470']);
+    await expect(api.saveFeaturePrices({ WIFI: -5 })).rejects.toMatchObject({ status: 400 });
+    expect((await api.saveFeaturePrices({ WIFI: 400 })).WIFI).toBe(400);
+  });
+
+  it('sends no costing data to other roles from any GET', async () => {
+    const api = mk();
+    for (const uid of ['rahul', 'ritika', 'navdeep']) {
+      await api.login(uid);
+      const blob = JSON.stringify([await api.requests(), await api.models(), await api.parts()]);
+      expect(blob, uid).not.toMatch(/"cost":|"price":|"cpFactor":|"iEva":/);
+    }
+  });
+
+  it('Costing prices change points and new parts on the request; null clears', async () => {
+    const api = mk();
+    await api.login('vivek');
+    const dk = (await api.requests()).find((x) => x.id === 'REQ-2610-008') ?? (await api.requests()).find((x) => x.changes.length && ['APPROVED', 'COSTING', 'COSTED', 'SENT'].includes(x.status))!;
+    const cid = dk.changes[0]?.id;
+    if (cid) {
+      expect((await api.saveCostEntries(dk.id, { cpCost: { [cid]: -300 } })).changes[0].cost).toBe(-300);
+      expect((await api.saveCostEntries(dk.id, { cpCost: { [cid]: null } })).changes[0].cost).toBeNull();
+    }
+    await expect(api.saveCostEntries(dk.id, { partPrice: { nope: 5 } })).rejects.toMatchObject({ status: 404 });
+    await api.login('ritika');
+    await expect(api.saveCostEntries(dk.id, {})).rejects.toMatchObject({ status: 403 });
   });
 
   it('returns copies, not live references', async () => {
     const api = mk();
     await api.login('vivek');
     const a = await api.requests();
-    a[0].status = 'SENT';
     a[0].note = 'mutated';
     expect((await api.requests())[0].note).not.toBe('mutated');
   });

@@ -1,4 +1,5 @@
-/* Domain types for ChassisIQ. Shapes mirror the POC's data.js / api.js one to one. */
+/* Domain types for ChassisIQ. The spec sheet, chassis master and model master follow Amber's
+   "SAC INV Specs" and "Schedule" templates (docs/amber/Sample_spec_sheet.xlsx). */
 
 export type MatCode = 'CU' | 'AL' | 'PL' | 'RF' | 'CP' | 'ST';
 export type CommodityCode = MatCode | 'FX';
@@ -8,7 +9,7 @@ export type RateMode = 'aicm' | 'manual';
 export type PriceMode = 'lpp' | 'avg';
 export type RoleId = 'kam' | 'lead' | 'rnd' | 'costing' | 'admin';
 export type ModuleId =
-  | 'home' | 'requests' | 'spec' | 'costing' | 'commodities' | 'simulation'
+  | 'home' | 'requests' | 'spec' | 'models' | 'costing' | 'commodities' | 'simulation'
   | 'bom' | 'history' | 'library' | 'admin';
 
 export type CommodityStructure = 'lme' | 'fx' | 'domestic' | 'polymer' | 'import' | 'flat';
@@ -42,23 +43,24 @@ export interface Commodity {
 /** Commodity index values used for a costing (one number per commodity). */
 export type RateSnapshot = Record<CommodityCode, number>;
 
-export interface IduChassis { code: string; label: string; width: number; tr: string; s: number }
-export interface OduChassis { code: string; label: string; fan: number; tr: string; s: number; cp: number }
+/** Chassis are not tied to tonnage: an 18K and a 22K model can share i2. `s` scales mouldings, sheet metal and fins. */
+export interface IduChassis { code: string; label: string; width: number; widthKnown: boolean; s: number }
+export interface OduChassis { code: string; label: string; fan: number; s: number }
 export type Chassis = IduChassis | OduChassis;
 
 export type Zone =
   | 'coil' | 'fan' | 'body' | 'louver' | 'plate' | 'pcb' | 'cabinet' | 'base' | 'comp' | 'pipe';
 
+/** Where a material line's weight comes from: the chassis scale, or a coil/pipe calculation from the spec. */
+export type WeightSource = 'chassis' | 'evap' | 'cond' | 'pipes' | 'charge';
 interface BomLineBase { pc: string; name: string; zone: Zone }
-export interface MatLine extends BomLineBase { type: 'mat'; m: WeightCode; kg: number; scrap: number; proc: number }
+export interface MatLine extends BomLineBase { type: 'mat'; m: WeightCode; kg: number; scrap: number; proc: number; from?: WeightSource }
 export interface CompressorLine extends BomLineBase { type: 'cp' }
-export interface BoughtOutLine extends BomLineBase { type: 'bo'; lpp: number; avg: number }
+/** Bought-out line. `slot` links it to a part-code field on the spec; `when` limits it to some specs. */
+export interface BoughtOutLine extends BomLineBase {
+  type: 'bo'; lpp: number; avg: number; slot?: PartSlot; when?: 'eev' | 'capillary' | 'heatcool';
+}
 export type BomLine = MatLine | CompressorLine | BoughtOutLine;
-
-export type ExclusiveKey = 'FAS' | 'DSP' | 'RMT' | 'CTN' | 'NMP' | 'WIF' | 'BLF' | 'XCU' | 'PMF' | 'CRD';
-export type ExclusivePart =
-  | { name: string; type: 'mat'; m: WeightCode; kg: number; proc: number; sign: 1 | -1 }
-  | { name: string; type: 'bo'; price: number; sign: 1 | -1 };
 
 export interface Overheads {
   assembly: { IDU: number; ODU: number };
@@ -68,28 +70,103 @@ export interface Overheads {
   contingency: { label: string; amount: number; lotQty: number; capPct: number };
 }
 
+export type UnitType = 'Inverter Cool only' | 'Inverter Heat & Cool';
+export type KRating = '12K' | '18K' | '22K';
+
+/** Change point: something that differs from the base model. Auto rows come from the spec; manual rows are added by R&D. */
+export interface ChangePoint { id: string; label: string; from: string; to: string; cost?: number | null }
+/** New part that the base model does not have. `price` is set by Costing; otherwise the SAP LPP of `pc` is used. */
+export interface NewPart { id: string; pc: string; desc: string; make: string; qty: number; price?: number | null }
+
+export interface CoilDefaults {
+  evRows: string; evHp: number; evLen: number; evFpi: number; evWall: number;
+  cdRows: string; cdHp: number; cdLen: string; cdFpi: number; cdWall: number;
+  liqDia: number; gasDia: number; svc: string;
+}
+
 export interface Model {
   id: string;
   brand: string;
   series: string;
   name: string;
   code: string;
-  idu: string;
-  odu: string;
+  /** K-rating naming: 12K = 1.0T, 18K = 1.5T, 22K = 2.0T. */
+  k: KRating;
   tr: number;
   star: number;
   iseer: number;
-  excl: ExclusiveKey[];
-  wifi: boolean;
+  type: UnitType;
+  /** Rated cooling capacity, full load (W). */
+  capFL: number;
+  idu: string;
+  odu: string;
+  /** Compressor model code (GMCC KSN…). */
+  compressor: string;
+  /** Base model id (an Amber CBU model). null for base models and for specs with no base picked. */
+  base: string | null;
+  /** "With cost impact" features set to Yes. */
+  features: FeatureKey[];
+  /** Default change points and new parts that a request for this model starts with. */
+  changes: ChangePoint[];
+  parts: NewPart[];
+  /** Coil rows, hairpins, length and wall; the copper weight is calculated from these. */
+  coil: CoilDefaults;
+  /** Row number in Amber's Schedule tab, for the 6 Amber CBU rows. */
+  scheduleRow?: number;
 }
 
 export interface Person { id: string; name: string; role: RoleId; title: string; tone: string }
 export interface Role { label: string; can: string; modules: ModuleId[] }
 
-/** [key, label, internal?] */
-export type SpecField = [string, string, 1?];
-export type SpecSection = [string, SpecField[]];
-export type Spec = Record<string, string | number>;
+/* ----- spec sheet template ----- */
+export type FieldKind = 'text' | 'num' | 'choice' | 'yn' | 'yno' | 'computed' | 'part';
+export type PartSlot = 'ctlIdu' | 'ctlOdu' | 'cp' | 'ifm' | 'ofm' | 'eev' | 'rv' | 'svc';
+export interface FieldDef {
+  k: string;
+  label: string;
+  kind: FieldKind;
+  /** Amber's column-B group label and column-D sub-label, used for import/export. */
+  xl: { b?: string; d?: string };
+  unit?: string;
+  options?: string[];
+  required?: boolean;
+  slot?: PartSlot;
+  /** Description/make/model fields that a part-code pick fills in. */
+  fills?: { slot: PartSlot; from: 'desc' | 'make' | 'model' };
+  /** Only shown for Heat & Cool models, or only when the expansion device is an EEV. */
+  showIf?: 'heatcool' | 'eev';
+  /** Placeholder text for the input. */
+  hint?: string;
+}
+export type SectionKind = 'fields' | 'pictures' | 'base';
+export interface SpecSectionDef {
+  id: string;
+  title: string;
+  kind: SectionKind;
+  rows: FieldDef[];
+  /** Internal costing section: Costing only, always stripped from the customer sheet. */
+  internal?: boolean;
+  /** Stripped from the customer sheet and customer export (base model, change points, new parts). */
+  customerHidden?: boolean;
+}
+export type Spec = Record<string, string>;
+export type PicSlot = 'idu' | 'odu' | 'remote';
+export interface TbdMeta { owner: string; due: string }
+
+export type FeatureKey = 'PM25' | 'PM03' | 'PM01' | 'CHAR' | 'AVC' | 'BLR' | 'BCE' | 'BCC' | 'WIFI' | 'VOICE' | 'PLASMA';
+export type FeaturePrices = Record<FeatureKey, number>;
+
+export interface ApprovedPart {
+  pc: string;
+  slot: PartSlot;
+  make: string;
+  model: string;
+  desc: string;
+  /** Compressor only: cost factor applied to the landed compressor rate (by displacement). */
+  cpFactor?: number;
+}
+export interface LppRecord { lpp: number; avg: number; on: string }
+export type LppMap = Record<string, LppRecord>;
 
 export type Status =
   | 'NEW' | 'ALLOCATED' | 'RND' | 'RETURNED' | 'SUBMITTED' | 'APPROVED' | 'COSTING' | 'COSTED' | 'SENT';
@@ -112,10 +189,19 @@ export interface SeedRequest {
 }
 export interface Request extends SeedRequest {
   spec: Spec;
+  changes: ChangePoint[];
+  parts: NewPart[];
+  tbd: Record<string, TbdMeta>;
+  pics: Partial<Record<PicSlot, string>>;
+  /** Wall thickness from the internal costing summary. The API sends this instead of the internal rows to roles that can't see them, so the wall-thickness check still runs. */
+  ref?: { evWall?: number | null; cdWall?: number | null };
   specLog: SpecLogEntry[];
   hist: HistEntry[];
   versions: string[];
 }
+
+/* ----- development timeline (Schedule tab) ----- */
+export interface Milestone { name: string; date: string; done: boolean }
 
 export type VersionSource = 'AICM' | 'Manual';
 export interface SeedVersion {
@@ -130,10 +216,15 @@ export interface SeedVersion {
   status: 'SENT' | 'DRAFT';
   note: string;
 }
+/** Everything the engine needs to reproduce a quote, frozen into a version. */
+export interface QuoteInput { spec: Spec; changes: ChangePoint[]; parts: NewPart[] }
 export interface Version extends SeedVersion {
   id: string;
   snap: RateSnapshot;
-  excl: ExclusiveKey[];
+  input: QuoteInput;
+  lpp: LppMap;
+  features: FeaturePrices;
+  priceMode: PriceMode;
   total: number;
   material: number;
   sentTo: string;
@@ -161,22 +252,53 @@ export interface CostLine {
   lpp: number;
   avg: number;
   zone: Zone;
+  from?: WeightSource;
+  /** Bought-out priced from the chassis default because the spec has no part code. */
+  estimated?: boolean;
+  partCode?: string;
+  cpFactor?: number;
 }
-export interface ExCostLine { k: ExclusiveKey; name: string; type: 'mat' | 'bo'; m?: WeightCode; kg: number; cost: number; sign: 1 | -1 }
 export type Weights = Record<WeightCode, number>;
 export type ByMaterial = Record<WeightCode | 'CP' | 'BO', number>;
 
-export interface ComputeOptions {
-  excl?: ExclusiveKey[];
-  exPrice?: Partial<Record<ExclusiveKey, number>>;
+export interface CoilCopper { kgPerM: number; kg: number; hp: number; lenMm: number; od: number; wall: number }
+export interface CopperBreakdown { evap: CoilCopper; cond: CoilCopper; liquid: CoilCopper; gas: CoilCopper }
+
+export interface ChassisResult {
+  lines: CostLine[];
+  material: number;
+  byMat: ByMaterial;
+  weights: Weights;
+  copper: CopperBreakdown;
+  /** Spec keys the engine had to borrow from the base model because the spec was blank or TBD. */
+  borrowed: string[];
+  /** Spec keys with no usable value on the spec or the base model: priced as zero, shown as a warning. */
+  missing: string[];
+}
+export interface ChangeRow extends ChangePoint { auto: boolean; effect: number; priced: boolean; k?: string }
+export interface PartRow extends NewPart { unitPrice: number; cost: number; source: 'costing' | 'lpp' | 'missing' }
+export interface FeatureRow { k: FeatureKey; label: string; cost: number }
+
+export interface QuoteOptions {
   priceMode?: PriceMode;
   noCont?: boolean;
+  /** Costing's cost entries for manual change points (by id) and prices for new parts (by id), for this quote. */
+  cpCost?: Record<string, number>;
+  partPrice?: Record<string, number>;
 }
+export interface QuoteCtx { snap: RateSnapshot; lpp: LppMap; features: FeaturePrices }
 export interface CostResult {
+  base: ChassisResult;
+  self: ChassisResult;
+  baseModel: string | null;
   lines: CostLine[];
-  exLines: ExCostLine[];
-  common: number;
-  exclusive: number;
+  changeRows: ChangeRow[];
+  partRows: PartRow[];
+  featureRows: FeatureRow[];
+  baseCost: number;
+  changeTotal: number;
+  partsTotal: number;
+  featureTotal: number;
   material: number;
   assembly: number;
   freight: number;

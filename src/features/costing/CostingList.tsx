@@ -1,6 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import { Loaded, StatusPill } from '../../components/ui';
-import { compute } from '../../domain/engine';
+import { quote } from '../../domain/engine';
 import { fmt } from '../../domain/format';
 import { COSTABLE_STATUSES } from '../../domain/permissions';
 import { MODELS } from '../../domain/seed';
@@ -11,7 +11,7 @@ const model = (id: string) => MODELS.find((m) => m.id === id)!;
 const costable = (s: string) => (COSTABLE_STATUSES as readonly string[]).includes(s);
 
 export function CostingList() {
-  const { data, refresh, snap, mode, basisLabel } = useSession();
+  const { data, refresh, ctx, mode, basisLabel } = useSession();
   const nav = useNavigate();
   const state = useLoad(() => refresh('requests'), []);
   return (
@@ -21,7 +21,7 @@ export function CostingList() {
       return (
         <>
           <div className="page-head">
-            <div className="t"><h1>Costing</h1><p>Costing opens once a team lead approves the spec. The chassis base cost loads from the chassis master; you add or remove the brand's exclusive parts.</p></div>
+            <div className="t"><h1>Costing</h1><p>Costing opens once a team lead approves the spec. Each quote starts from the base model's chassis cost, then adds the change points, new parts and cost-impact features on the spec.</p></div>
             <span className={'chip ' + (mode === 'aicm' ? 'mint' : 'warn')}><span className="d"></span>{basisLabel}</span>
           </div>
           <div className="panel" style={{ marginBottom: 16 }}><div className="panel-h"><h3>Ready for costing</h3></div><div className="panel-b" style={{ overflowX: 'auto' }}>
@@ -29,7 +29,7 @@ export function CostingList() {
               {ready.map((x) => { const m = model(x.model); return (
                 <tr key={x.id} className="click" tabIndex={0} onClick={() => nav('/costing/' + x.id)} onKeyDown={(e) => { if (e.key === 'Enter') nav('/costing/' + x.id); }}>
                   <td><b>{x.id}</b></td><td>{m.name}</td><td><span className="chip">{m.idu}</span> <span className="chip">{m.odu}</span></td>
-                  <td className="r num">{fmt.inr(compute(m, snap).total)}</td><td><StatusPill s={x.status} /></td>
+                  <td className="r num">{fmt.inr(quote(x, ctx).total)}</td><td><StatusPill s={x.status} /></td>
                   <td className="r"><span className="btn sm primary">Open workbench</span></td>
                 </tr>); })}
             </tbody></table>

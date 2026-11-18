@@ -2,7 +2,8 @@ import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../../api';
 import { busyLabel } from '../../components/ui';
-import { specFor, specRows } from '../../domain/engine';
+import { customerRows, internalRows } from '../../domain/engine';
+import { downloadAmberFile } from '../../lib/xlsxIo';
 import { fmt } from '../../domain/format';
 import { canOpen } from '../../domain/permissions';
 import { MODELS } from '../../domain/seed';
@@ -24,15 +25,25 @@ export function CustomerSheet() {
 
 function Sheet({ v }: { v: Version }) {
   const u = useUser();
-  const { data, refresh } = useSession();
+  const { refresh } = useSession();
   const toast = useToast();
   const [view, setView] = useUiState<'customer' | 'internal'>('custView', () => 'customer');
   const [to, setTo] = useState(v.sentTo);
   const [sending, setSending] = useState(false);
   const toRef = useRef<HTMLInputElement>(null);
-  const m = model(v.model), req = data.requests.find((r) => r.id === v.req), spec = req ? req.spec : specFor(m);
-  const all = specRows(true), custRows = all.filter((x) => !x.internal);
+  // The sheet is the spec frozen into the version, so it matches the price even if the spec changes later.
+  const m = model(v.model), spec = v.input.spec;
+  const custRows = customerRows(spec), all = internalRows(spec);
+  const custKeys = new Set(custRows.map((r) => r.k));
+  const hidden = all.filter((r) => !custKeys.has(r.k));
   const rows = view === 'customer' ? custRows : all;
+  const [exporting, setExporting] = useState(false);
+  const exportXlsx = async () => {
+    setExporting(true);
+    try { await downloadAmberFile(spec, [], [], true, m.code + '_v' + v.v); toast('Customer spec sheet downloaded'); }
+    catch (e) { toast((e as Error).message, true); }
+    setExporting(false);
+  };
 
   const send = async () => {
     const addr = to.trim();
@@ -49,11 +60,12 @@ function Sheet({ v }: { v: Version }) {
     <>
       <div className="page-head">
         <div className="t"><div className="crumbs"><Link to="/history">Quote history</Link> / {m.code} v{v.v}</div><h1>Customer sheet: {m.name}</h1>
-          <p>Derived automatically from the internal costing sheet. The same {all.length - custRows.length} internal rows are always removed, so the customer sheet never needs to be built by hand.</p></div>
+          <p>Derived automatically from the internal costing sheet. The {hidden.length} internal, base-model and change-point rows are always removed, so the customer sheet never needs to be built by hand.</p></div>
         <div className="row-x"><div className="seg" role="group" aria-label="Sheet view">
           <button className={view === 'customer' ? 'on' : ''} aria-pressed={view === 'customer'} onClick={() => setView('customer')}>Customer view, {custRows.length} rows</button>
           <button className={view === 'internal' ? 'on' : ''} aria-pressed={view === 'internal'} onClick={() => setView('internal')}>Internal view, {all.length} rows</button>
-        </div></div>
+        </div>
+        <button className="btn" onClick={exportXlsx} disabled={exporting}>{busyLabel(exporting, 'Export customer .xlsx', 'Preparing')}</button></div>
       </div>
       <div className="grid g-main">
         <div className="panel"><div className="panel-h"><h3>{m.brand} {m.code}, quotation v{v.v}</h3><span className="chip">{v.quarter}</span></div><div className="panel-b">
@@ -62,9 +74,9 @@ function Sheet({ v }: { v: Version }) {
             <span className="spacer"></span><div className="small sub" style={{ textAlign: 'right' }}>Valid for {v.quarter}<br />Prices linked to commodity indices</div>
           </div>
           {rows.map((rw, i) => (
-            <div key={rw.k} className={'spec-row ' + (rw.internal ? 'internal' : '')} style={{ gridTemplateColumns: '34px 1fr 1.2fr' + (view === 'internal' ? ' 110px' : '') }}>
+            <div key={rw.k} className={'spec-row ' + (custKeys.has(rw.k) ? '' : 'internal')} style={{ gridTemplateColumns: '34px 1fr 1.2fr' + (view === 'internal' ? ' 110px' : '') }}>
               <span className="no num">{i + 1}</span><span>{rw.label}</span><span><b style={{ fontWeight: 500 }}>{String(spec[rw.k] || '—')}</b></span>
-              {view === 'internal' ? <span className={'x small ' + (rw.internal ? '' : 'muted')}>{rw.internal ? 'Removed for customer' : 'Sent'}</span> : null}
+              {view === 'internal' ? <span className={'x small ' + (custKeys.has(rw.k) ? 'muted' : '')}>{custKeys.has(rw.k) ? 'Sent' : 'Removed for customer'}</span> : null}
             </div>
           ))}
         </div></div>
@@ -91,8 +103,8 @@ Costing, Amber Enterprises`}</div>
               </div>
             </div>
           ) : <div className="note">Only the costing team can send quotations.</div>}
-          <div className="panel"><div className="panel-h"><h3>Removed for the customer</h3><span className="chip warn">{all.length - custRows.length} rows</span></div>
-            <div className="panel-b small">{all.filter((x) => x.internal).map((x) => x.label).join(', ')}</div></div>
+          <div className="panel"><div className="panel-h"><h3>Removed for the customer</h3><span className="chip warn">{hidden.length} rows</span></div>
+            <div className="panel-b small">{hidden.map((x) => x.label).join(', ')}. The change point and new part lists are never sent either.</div></div>
         </div>
       </div>
     </>

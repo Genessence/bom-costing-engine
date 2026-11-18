@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api } from '../../api';
 import { DivBars } from '../../components/charts/DivBars';
 import { BrandDot, busyLabel, person, Swatch } from '../../components/ui';
-import { compute, landed } from '../../domain/engine';
+import { landed, quoteModel } from '../../domain/engine';
 import { fmt, fmtIdx } from '../../domain/format';
 import { COLORS, COMMODITIES, MODELS, SIM_KEYS } from '../../domain/seed';
 import type { CommodityCode, RateSnapshot, SimPct } from '../../domain/types';
@@ -30,7 +30,8 @@ export function copperPresetPct(base: RateSnapshot): number {
 }
 
 export function Simulation() {
-  const { snap: base, basisLabel, data, refresh } = useSession();
+  const { snap: base, ctx, basisLabel, data, refresh } = useSession();
+  const compute = (m: (typeof MODELS)[number], snap: RateSnapshot) => quoteModel(m, { ...ctx, snap });
   const toast = useToast();
   const [S, setS] = useUiState<SimState>('sim', () => ({ pct: { ...ZERO }, models: ['M-DK18', 'M-VL18', 'M-LG24', 'M-GD12'], focus: 'M-DK18', name: 'Copper spike scenario' }));
   const [saving, setSaving] = useState(false);
@@ -96,7 +97,7 @@ export function Simulation() {
               {MODELS.map((m) => { const on = S.models.includes(m.id), row = rows.find((r) => r.m.id === m.id); return (
                 <tr key={m.id}>
                   <td><input type="checkbox" data-simm={m.id} checked={on} aria-label={'Include ' + m.name} onChange={(e) => toggleModel(m.id, e.target.checked)} /></td>
-                  <td><BrandDot b={m.brand} /> <span className="small muted">{m.tr} TR {m.star}★</span> {S.focus === m.id ? <span className="chip dark">In chart</span> : on ? <button className="btn sm ghost" onClick={() => upd({ focus: m.id })}>Chart this</button> : null}</td>
+                  <td><BrandDot b={m.brand} /> <span className="small muted">{m.k} {m.star}★</span> {S.focus === m.id ? <span className="chip dark">In chart</span> : on ? <button className="btn sm ghost" onClick={() => upd({ focus: m.id })}>Chart this</button> : null}</td>
                   {row ? <>
                     <td className="r num">{fmt.inr(row.b)}</td><td className="r num"><b>{fmt.inr(row.s)}</b></td>
                     <td className={'r num ' + (row.d > 0.5 ? 'diff-up' : row.d < -0.5 ? 'diff-dn' : '')}>{row.d >= 0 ? '+' : '−'}{fmt.inr(Math.abs(row.d))} <span className="small">({fmt.pct(row.d / row.b)})</span></td>

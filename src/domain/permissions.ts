@@ -1,5 +1,4 @@
-/* Role → modules and actions. Module access comes straight from ROLES in the POC;
-   action rules are the ones the POC enforces in the UI and in the mock API. */
+/* Role → modules and actions. The UI hides what a role can't do; the mock API enforces the same rules (403). */
 import { ROLES } from './seed';
 import type { ModuleId, Person, Request, RoleId } from './types';
 
@@ -9,9 +8,9 @@ export const canOpen = (role: RoleId, mod: ModuleId | 'customer'): boolean => {
 };
 
 export type Action =
-  | 'request:create' | 'request:allocate' | 'spec:edit' | 'spec:submit' | 'spec:decide'
-  | 'costing:read' | 'costing:write' | 'commodities:write' | 'sap:read' | 'simulation:write'
-  | 'mail:send' | 'admin:read';
+  | 'request:create' | 'request:allocate' | 'spec:edit' | 'spec:submit' | 'spec:decide' | 'spec:internal'
+  | 'costing:read' | 'costing:write' | 'commodities:write' | 'features:write' | 'sap:read' | 'simulation:write'
+  | 'mail:send' | 'timeline:edit' | 'admin:read';
 
 const ACTIONS: Record<Action, RoleId[]> = {
   'request:create': ['kam', 'costing', 'lead'],
@@ -19,15 +18,20 @@ const ACTIONS: Record<Action, RoleId[]> = {
   'spec:edit': ['rnd'],
   'spec:submit': ['rnd'],
   'spec:decide': ['lead'],
+  'spec:internal': ['costing'],
   'costing:read': ['costing'],
   'costing:write': ['costing'],
   'commodities:write': ['costing'],
+  'features:write': ['costing'],
   'sap:read': ['costing'],
   'simulation:write': ['costing'],
   'mail:send': ['costing'],
+  'timeline:edit': ['lead', 'rnd'],
   'admin:read': ['admin'],
 };
 export const can = (role: RoleId, action: Action): boolean => ACTIONS[action].includes(role);
+/** Internal costing rows, change-point costs and new-part prices: Costing only. */
+export const seesCosts = (role: RoleId): boolean => role === 'costing';
 
 export const SPEC_EDITABLE_STATUSES = ['RND', 'ALLOCATED', 'RETURNED'] as const;
 export const COSTABLE_STATUSES = ['APPROVED', 'COSTING', 'COSTED', 'SENT'] as const;
@@ -35,7 +39,7 @@ export const COSTABLE_STATUSES = ['APPROVED', 'COSTING', 'COSTED', 'SENT'] as co
 export const canEditSpec = (user: Person, r: Request): boolean =>
   user.role === 'rnd' && r.assignee === user.id && (SPEC_EDITABLE_STATUSES as readonly string[]).includes(r.status);
 
-/** "Needs your action" queue, per role (app1.js queueFor). */
+/** "Needs your action" queue, per role. */
 export function queueFor(user: Person, r: Request): boolean {
   const role = user.role, me = user.id;
   if (role === 'lead') return r.status === 'NEW' || (r.status === 'SUBMITTED' && r.lead === me);

@@ -1,16 +1,18 @@
-/* Mock backend (ported from api.js): in-memory DB persisted to localStorage, 180–600 ms latency,
-   403 for forbidden roles, every call logged to the inspector. Returns deep copies so callers can't
-   mutate the "server" state by accident. */
-import { specFor } from '../../domain/engine';
-import { can, canEditSpec, COSTABLE_STATUSES, type Action } from '../../domain/permissions';
-import { COMMODITIES, IDU_CHASSIS, MODELS, ODU_CHASSIS, PEOPLE, UPLOAD_SHEET } from '../../domain/seed';
-import type { Person, Request, Scenario, Version } from '../../domain/types';
-import { ApiError, type ApiClient } from '../client';
+/* Mock backend: in-memory DB persisted to localStorage, 180–600 ms latency, 403 for forbidden roles,
+   every call logged to the inspector. Returns deep copies so callers can't mutate the "server" state.
+   Like a real server it never trusts the client: role, status and input are checked on every call, and
+   internal costing rows, change-point costs and part prices are only sent to Costing. */
+import { INTERNAL_KEYS, ALL_ROWS, computedValue, internalRefOf, isTbc, isTbd, num, quote, rowDef, validateSpec } from '../../domain/engine';
+import { can, canEditSpec, COSTABLE_STATUSES, seesCosts, type Action } from '../../domain/permissions';
+import { APPROVED_PARTS, BASE_MODELS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, SAP_LPP, UPLOAD_SHEET } from '../../domain/seed';
+import { isIsoDate } from '../../domain/timeline';
+import type { ChangePoint, FeatureKey, LppMap, Milestone, NewPart, Person, PicSlot, Request, Scenario, Version } from '../../domain/types';
+import { ApiError, type ApiClient, type SpecPatch } from '../client';
 import { tracked } from '../inspector';
-import { freshDB, loadDB, resetDB, saveDB, type DB } from './db';
+import { freshDB, loadDB, requestDefaults, resetDB, saveDB, type DB } from './db';
 
 export interface MockOptions {
-  /** Override latency (tests pass 0). Default: 180–600 ms random, or the POC's fixed per-call value. */
+  /** Override latency (tests pass 0). Default: 180–600 ms random, or a fixed per-call value. */
   latency?: (fixedMs?: number) => number;
   db?: DB;
   persist?: boolean;
@@ -23,6 +25,40 @@ export function nowStamp(): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, '0');
   return '2026-11-11 ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+const MAX_TEXT = 200, MAX_ROWS = 60, MAX_PIC = 700_000;
+const EDITABLE_KEYS = new Set(ALL_ROWS.filter((r) => !r.sec.internal && r.kind !== 'computed').map((r) => r.k));
+const INTERNAL = new Set(INTERNAL_KEYS);
+const PIC_SLOTS: PicSlot[] = ['idu', 'odu', 'remote'];
+const isText = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_TEXT;
+const own = <T extends object>(o: T, k: unknown): k is keyof T => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
+const MONEY_NOTE = /₹|@/;
+
+/** A new value must fit its row: a listed option, a number (or TBD/TBC), an approved part code, an Amber CBU base model. Blank is always allowed. */
+function valueError(k: string, v: string): string | null {
+  const d = rowDef(k);
+  if (!d || v.trim() === '') return null;
+  if (k === 'baseModel') return BASE_MODELS.some((b) => b.id === v) ? null : 'Base model must be an Amber CBU model from the master';
+  if ((d.kind === 'choice' || d.kind === 'yn' || d.kind === 'yno') && d.options && !d.options.includes(v)) return d.label + ' must be one of: ' + d.options.join(', ');
+  if (d.kind === 'num' && !isTbd(v) && !isTbc(v) && !Number.isFinite(num(v))) return d.label + ' must be a number, TBD or TBC';
+  if (d.kind === 'part' && !APPROVED_PARTS.some((p) => p.pc === v && p.slot === d.slot)) return d.label + ': ' + v + ' is not an approved part code for this slot';
+  return null;
+}
+
+/** What a role may see of a request. */
+function viewFor(r: Request, u: Person): Request {
+  if (seesCosts(u.role)) return r;
+  const spec = { ...r.spec };
+  INTERNAL_KEYS.forEach((k) => delete spec[k]);
+  return {
+    ...r, spec, ref: internalRefOf(r.spec),
+    // Internal rows never leave through the change log, and quoted prices / customer emails stay with Costing.
+    specLog: r.specLog.filter((l) => !INTERNAL.has(l.k)),
+    hist: r.hist.map((h) => (h.n && MONEY_NOTE.test(h.n) ? { ...h, n: 'Details visible to the costing team' } : h)),
+    changes: r.changes.map(({ cost: _c, ...c }) => c), // eslint-disable-line @typescript-eslint/no-unused-vars
+    parts: r.parts.map(({ price: _p, ...p }) => p), // eslint-disable-line @typescript-eslint/no-unused-vars
+  };
 }
 
 export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): DB } {
@@ -59,35 +95,69 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
   const needStatus = (r: Request, ok: readonly string[], what: string) => {
     if (!ok.includes(r.status)) throw new ApiError(409, 'Cannot ' + what + ' while the request is ' + r.status);
   };
+  const out = (r: Request) => viewFor(r, me());
+
+  const noDupes = <T extends { id: string }>(list: T[], what: string): T[] => {
+    if (new Set(list.map((x) => x.id)).size !== list.length) throw new ApiError(400, what + ' has duplicate row ids');
+    return list;
+  };
+  function cleanChanges(list: unknown, prev: ChangePoint[]): ChangePoint[] {
+    if (!Array.isArray(list) || list.length > MAX_ROWS) throw new ApiError(400, 'Change point list must be a list of up to ' + MAX_ROWS + ' rows');
+    return list.map((c, i) => {
+      const x = c as Partial<ChangePoint>;
+      if (!isText(x.label) || !isText(x.from) || !isText(x.to)) throw new ApiError(400, 'Change point ' + (i + 1) + ': field, from and to must be text up to ' + MAX_TEXT + ' characters');
+      if (!x.label.trim()) throw new ApiError(400, 'Change point ' + (i + 1) + ': name the field that changed');
+      const id = isText(x.id) && x.id ? x.id : 'CP-' + Date.now().toString(36) + i;
+      const old = prev.find((p) => p.id === id);
+      const label = x.label.trim(), from = x.from.trim(), to = x.to.trim();
+      // Costing's price stays only while the row is the same change; an edited row goes back to "Costing to enter".
+      const same = old && old.label === label && old.from === from && old.to === to;
+      return { id, label, from, to, cost: same ? old.cost ?? null : null };
+    });
+  }
+  function cleanParts(list: unknown, prev: NewPart[]): NewPart[] {
+    if (!Array.isArray(list) || list.length > MAX_ROWS) throw new ApiError(400, 'New part list must be a list of up to ' + MAX_ROWS + ' rows');
+    return list.map((p, i) => {
+      const x = p as Partial<NewPart>;
+      if (!isText(x.pc) || !isText(x.desc) || !isText(x.make)) throw new ApiError(400, 'New part ' + (i + 1) + ': part code, description and make must be text');
+      if (!x.pc.trim() && !x.desc.trim()) throw new ApiError(400, 'New part ' + (i + 1) + ': enter a part code or a description');
+      const qty = Number(x.qty);
+      if (!Number.isFinite(qty) || qty <= 0 || qty > 999) throw new ApiError(400, 'New part ' + (i + 1) + ': quantity must be between 1 and 999');
+      const id = isText(x.id) && x.id ? x.id : 'NP-' + Date.now().toString(36) + i;
+      const old = prev.find((q) => q.id === id);
+      const pc = x.pc.trim();
+      return { id, pc, desc: x.desc.trim(), make: x.make.trim(), qty, price: old && old.pc === pc ? old.price ?? null : null };
+    });
+  }
 
   return {
     _db: () => DB,
 
     login: (uid) =>
       call('POST', '/api/auth/login', () => {
-        const user = PEOPLE[uid];
+        const user = own(PEOPLE, uid) ? PEOPLE[uid] : undefined;
         if (!user) throw new ApiError(401, 'Unknown user');
         session = user;
         return { user, token: 'demo.' + uid };
       }),
 
-    requests: () => call('GET', '/api/requests', () => { me(); return DB.requests; }),
+    requests: () => call('GET', '/api/requests', () => { me(); return DB.requests.map(out); }),
 
     createRequest: (data) =>
       call('POST', '/api/requests', () => {
         const u = allow('request:create', 'Your role cannot log customer requests');
         const m = MODELS.find((x) => x.id === data.model);
         if (!m) throw new ApiError(400, 'Pick a brand and model');
-        if (!data.due) throw new ApiError(400, 'Reply due date is required');
+        if (!data.due || !isIsoDate(data.due)) throw new ApiError(400, 'Reply due date is required');
         const n = String(24 + DB.requests.filter((r) => r.id.startsWith('REQ-2611')).length).padStart(3, '0');
         const r: Request = {
           id: 'REQ-2611-' + n, model: data.model, received: '2026-11-11', due: data.due, status: 'NEW', priority: data.priority,
-          lead: null, assignee: null, via: data.via, note: data.note, spec: specFor(m), specLog: [],
-          hist: [{ t: nowStamp(), who: u.id, a: 'Logged request', n: data.via }], versions: [],
+          lead: null, assignee: null, via: String(data.via).slice(0, MAX_TEXT), note: String(data.note).slice(0, 1000), ...requestDefaults(m),
+          specLog: [], hist: [{ t: nowStamp(), who: u.id, a: 'Logged request', n: data.via }], versions: [],
         };
         DB.requests.unshift(r);
         audit(u.id, 'Logged request', r.id);
-        return r;
+        return out(r);
       }),
 
     allocate: (id, assignee) =>
@@ -100,21 +170,102 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         r.lead = u.id; r.assignee = assignee; r.status = 'RND';
         r.hist.push({ t: nowStamp(), who: u.id, a: 'Allocated to ' + eng.name, n: 'Due ' + r.due });
         audit(u.id, 'Allocated to ' + eng.name, id);
-        return r;
+        return out(r);
       }),
 
-    saveSpec: (id, changes) =>
+    saveSpec: (id, patch: SpecPatch) =>
       call('PUT', '/api/requests/' + id + '/spec', () => {
         const u = allow('spec:edit', 'Only R&D can edit specifications');
         const r = req(id);
         if (!canEditSpec(u, r)) throw new ApiError(403, 'This spec is not open for you to edit');
-        Object.entries(changes).forEach(([k, v]) => {
-          r.specLog.push({ t: nowStamp(), who: u.id, k, from: r.spec[k], to: v });
+        const fields = patch.fields ?? {};
+        Object.entries(fields).forEach(([k, v]) => {
+          if (!EDITABLE_KEYS.has(k)) throw new ApiError(400, 'Unknown or read-only spec field ' + k);
+          if (!isText(v)) throw new ApiError(400, 'Spec values must be text up to ' + MAX_TEXT + ' characters');
+          const err = (r.spec[k] ?? '') === v ? null : valueError(k, v);
+          if (err) throw new ApiError(400, err);
+        });
+        const changes = patch.changes ? noDupes(cleanChanges(patch.changes, r.changes), 'Change point list') : null;
+        const parts = patch.parts ? noDupes(cleanParts(patch.parts, r.parts), 'New part list') : null;
+        if (patch.tbd) Object.entries(patch.tbd).forEach(([k, t]) => {
+          if (!EDITABLE_KEYS.has(k)) throw new ApiError(400, 'Unknown spec field ' + k);
+          if (t && (!own(PEOPLE, t.owner) || !isIsoDate(t.due))) throw new ApiError(400, 'A TBD needs an owner and a due date');
+        });
+        let n = 0;
+        Object.entries(fields).forEach(([k, v]) => {
+          if ((r.spec[k] ?? '') === v) return;
+          r.specLog.push({ t: nowStamp(), who: u.id, k, from: r.spec[k] ?? '', to: v });
+          r.spec[k] = v;
+          n++;
+        });
+        if (fields.capFL != null) r.spec.capHL = computedValue('capHL', r.spec);
+        if (changes) { r.specLog.push({ t: nowStamp(), who: u.id, k: 'changes', from: r.changes.length + ' rows', to: changes.length + ' rows' }); r.changes = changes; n++; }
+        if (parts) { r.specLog.push({ t: nowStamp(), who: u.id, k: 'parts', from: r.parts.length + ' rows', to: parts.length + ' rows' }); r.parts = parts; n++; }
+        if (patch.tbd) Object.entries(patch.tbd).forEach(([k, t]) => { if (t) r.tbd[k] = { owner: t.owner, due: t.due }; else delete r.tbd[k]; });
+        audit(u.id, 'Edited ' + n + ' spec item(s)', id);
+        return out(r);
+      }),
+
+    saveCostEntries: (id, e) =>
+      call('PUT', '/api/costing/' + id + '/entries', () => {
+        const u = allow('costing:write', 'Only the costing team can price change points and new parts');
+        const r = req(id);
+        needStatus(r, COSTABLE_STATUSES, 'price this request');
+        const ok = (v: unknown, neg: boolean) => v === null || (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1_000_000 && (neg || v >= 0));
+        Object.entries(e?.cpCost ?? {}).forEach(([cid, v]) => {
+          const c = r.changes.find((x) => x.id === cid);
+          if (!c) throw new ApiError(404, 'No change point ' + cid);
+          if (!ok(v, true)) throw new ApiError(400, 'A change point cost is a number of rupees (negative for a saving)');
+          c.cost = v;
+        });
+        Object.entries(e?.partPrice ?? {}).forEach(([pid, v]) => {
+          const p = r.parts.find((x) => x.id === pid);
+          if (!p) throw new ApiError(404, 'No new part ' + pid);
+          if (!ok(v, false)) throw new ApiError(400, 'A part price is zero or more');
+          p.price = v;
+        });
+        audit(u.id, 'Priced change points / new parts', id);
+        return out(r);
+      }),
+
+    saveInternal: (id, fields) =>
+      call('PUT', '/api/requests/' + id + '/spec/internal', () => {
+        const u = allow('spec:internal', 'Only the costing team can edit the internal costing section');
+        const r = req(id);
+        if (r.status === 'SENT') throw new ApiError(409, 'The quote has been sent; the internal summary is locked so it can be reproduced');
+        Object.entries(fields).forEach(([k, v]) => {
+          if (!INTERNAL.has(k)) throw new ApiError(400, k + ' is not an internal costing row');
+          if (!isText(v)) throw new ApiError(400, 'Values must be text up to ' + MAX_TEXT + ' characters');
+        });
+        Object.entries(fields).forEach(([k, v]) => {
+          if ((r.spec[k] ?? '') === v) return;
+          r.specLog.push({ t: nowStamp(), who: u.id, k, from: r.spec[k] ?? '', to: v });
           r.spec[k] = v;
         });
-        audit(u.id, 'Edited ' + Object.keys(changes).length + ' spec field(s)', id);
-        return r;
+        audit(u.id, 'Updated internal costing summary', id);
+        return out(r);
       }),
+
+    uploadPicture: (id, slot, dataUrl) =>
+      call('PUT', '/api/requests/' + id + '/pictures/' + slot, () => {
+        const u = allow('spec:edit', 'Only R&D can add pictures');
+        const r = req(id);
+        if (!canEditSpec(u, r)) throw new ApiError(403, 'This spec is not open for you to edit');
+        if (!PIC_SLOTS.includes(slot)) throw new ApiError(400, 'Unknown picture slot ' + slot);
+        if (dataUrl !== null) {
+          if (typeof dataUrl === 'string' && dataUrl.length > MAX_PIC) throw new ApiError(413, 'The picture is too large. Use one under 500 KB.');
+          if (typeof dataUrl !== 'string' || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)) throw new ApiError(400, 'Upload a PNG, JPEG or WebP image');
+          if (dataUrl.length > MAX_PIC) throw new ApiError(413, 'The picture is too large. Use one under 500 KB.');
+        }
+        const prev = r.pics[slot];
+        if (dataUrl) r.pics[slot] = dataUrl; else delete r.pics[slot];
+        if (persist && !saveDB(DB)) {
+          if (prev) r.pics[slot] = prev; else delete r.pics[slot];
+          throw new ApiError(507, 'This browser has no room left for more pictures. Remove one and try again.');
+        }
+        audit(u.id, (dataUrl ? 'Added ' : 'Removed ') + slot.toUpperCase() + ' picture', id);
+        return out(r);
+      }, 300),
 
     submitSpec: (id) =>
       call('POST', '/api/requests/' + id + '/submit', () => {
@@ -124,7 +275,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         r.status = 'SUBMITTED';
         r.hist.push({ t: nowStamp(), who: u.id, a: 'Submitted spec sheet', n: 'Sent to ' + (r.lead ? PEOPLE[r.lead].name : 'team lead') });
         audit(u.id, 'Submitted spec', id);
-        return r;
+        return out(r);
       }),
 
     decide: (id, ok, note) =>
@@ -132,11 +283,15 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         const u = allow('spec:decide', 'Only team leads can approve');
         const r = req(id);
         needStatus(r, ['SUBMITTED'], ok ? 'approve' : 'return');
-        if (!ok && !note.trim()) throw new ApiError(400, 'Add a note so R&D knows what to change');
+        if (!ok && !String(note ?? '').trim()) throw new ApiError(400, 'Add a note so R&D knows what to change');
+        if (ok) {
+          const v = validateSpec(r.spec, r.tbd);
+          if (!v.canApprove) throw new ApiError(400, 'The spec is not complete. ' + v.blockers.join('. ') + '.');
+        }
         r.status = ok ? 'APPROVED' : 'RETURNED';
         r.hist.push({ t: nowStamp(), who: u.id, a: ok ? 'Approved spec' : 'Returned spec to R&D', n: note || (ok ? 'Locked for costing' : '') });
         audit(u.id, ok ? 'Approved spec' : 'Returned spec', id);
-        return r;
+        return out(r);
       }),
 
     startCosting: (id, source) =>
@@ -148,16 +303,47 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
           r.hist.push({ t: nowStamp(), who: u.id, a: 'Started costing', n: 'Source: ' + source });
           audit(u.id, 'Started costing', id);
         }
-        return r;
+        return out(r);
       }, 220),
 
     chassis: (code) =>
       call('GET', '/api/chassis/' + code, () => {
         allow('costing:read', 'Chassis costs are visible to the costing team only');
-        const c = code.startsWith('I') ? IDU_CHASSIS[code] : ODU_CHASSIS[code];
+        const c = IDU_CHASSIS[code] ?? ODU_CHASSIS[code];
         if (!c) throw new ApiError(404, 'No chassis ' + code);
         return c;
       }, 260),
+
+    models: () => call('GET', '/api/models', () => {
+      const u = me();
+      const models = seesCosts(u.role) ? MODELS : MODELS.map((m) => ({
+        ...m,
+        changes: m.changes.map(({ cost: _c, ...c }) => c), // eslint-disable-line @typescript-eslint/no-unused-vars
+        parts: m.parts.map(({ price: _p, ...p }) => p), // eslint-disable-line @typescript-eslint/no-unused-vars
+      }));
+      return { models, timelines: DB.timelines };
+    }, 220),
+
+    saveTimeline: (modelId, ms) =>
+      call('PUT', '/api/models/' + modelId + '/timeline', () => {
+        const u = allow('timeline:edit', 'Only team leads and R&D can edit development timelines');
+        if (!MODELS.find((m) => m.id === modelId)) throw new ApiError(404, 'No model ' + modelId);
+        if (!Array.isArray(ms) || ms.length !== MILESTONES.length) throw new ApiError(400, 'A timeline has ' + MILESTONES.length + ' milestones');
+        const clean: Milestone[] = ms.map((m, i) => {
+          if (!m || m.name !== MILESTONES[i] || !isIsoDate(m.date) || typeof m.done !== 'boolean') throw new ApiError(400, 'Milestone ' + (i + 1) + ' needs a valid date');
+          if (i && m.date < ms[i - 1].date) throw new ApiError(400, m.name + ' cannot be before ' + ms[i - 1].name);
+          return { name: m.name, date: m.date, done: m.done };
+        });
+        DB.timelines[modelId] = clean;
+        audit(u.id, 'Updated development timeline', modelId);
+        return clean;
+      }),
+
+    parts: () => call('GET', '/api/parts', () => {
+      const u = me();
+      // The compressor cost factor is costing data.
+      return seesCosts(u.role) ? APPROVED_PARTS : APPROVED_PARTS.map(({ cpFactor: _f, ...p }) => p); // eslint-disable-line @typescript-eslint/no-unused-vars
+    }, 180),
 
     commodities: (mode) =>
       call('GET', '/api/commodities?source=' + mode, () => {
@@ -178,7 +364,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         const u = allow('commodities:write', 'Only the costing team can edit rates');
         Object.entries(vals).forEach(([k, v]) => {
           if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) throw new ApiError(400, 'Every rate needs a number above zero');
-          if (!(k in DB.manual)) throw new ApiError(400, 'Unknown commodity ' + k);
+          if (!own(DB.manual, k)) throw new ApiError(400, 'Unknown commodity ' + k);
         });
         Object.assign(DB.manual, vals);
         audit(u.id, 'Updated manual commodity rates', 'Commodity master');
@@ -189,22 +375,50 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
       call('POST', '/api/commodities/manual/upload', () => {
         const u = allow('commodities:write', 'Only the costing team can upload rates');
         Object.assign(DB.manual, UPLOAD_SHEET);
-        DB.manualFile = file;
-        audit(u.id, 'Uploaded rates sheet ' + file, 'Commodity master');
+        DB.manualFile = String(file).slice(0, 120);
+        audit(u.id, 'Uploaded rates sheet ' + DB.manualFile, 'Commodity master');
         return { ...UPLOAD_SHEET };
       }, 1100),
+
+    featurePrices: () =>
+      call('GET', '/api/costing/feature-prices', () => { allow('costing:read', 'Feature prices are visible to the costing team only'); return DB.featurePrices; }, 160),
+
+    saveFeaturePrices: (p) =>
+      call('PUT', '/api/costing/feature-prices', () => {
+        const u = allow('features:write', 'Only the costing team can edit feature prices');
+        Object.entries(p).forEach(([k, v]) => {
+          if (!FEATURES.some((f) => f.k === k)) throw new ApiError(400, 'Unknown feature ' + k);
+          if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 100000) throw new ApiError(400, 'Feature prices must be a number from 0 to 1,00,000');
+        });
+        Object.assign(DB.featurePrices, p as Partial<Record<FeatureKey, number>>);
+        audit(u.id, 'Updated feature adder prices', 'Feature catalogue');
+        return DB.featurePrices;
+      }),
 
     saveVersion: (reqId, payload) =>
       call('POST', '/api/costing/' + reqId + '/versions', () => {
         const u = allow('costing:write', 'Only the costing team can save versions');
         const r = req(reqId);
         needStatus(r, COSTABLE_STATUSES, 'save a costing');
+        if (!payload || !payload.input?.spec || !Number.isFinite(payload.total) || payload.total <= 0) throw new ApiError(400, 'A version needs the quote inputs and a total above zero');
+        const snap = payload.snap;
+        if (!snap || !COMMODITIES.every((c) => own(snap, c.code) && Number.isFinite(snap[c.code]) && snap[c.code] > 0)) throw new ApiError(400, 'The rate snapshot needs every commodity as a positive number');
+        const priceMode = payload.priceMode === 'avg' ? 'avg' : 'lpp';
+        // Never trust the client's figures: rebuild the input from the stored request (only feature Yes/No may be
+        // toggled on the quote), price it with the server's LPP and feature prices, and check the total matches.
+        const spec = { ...r.spec };
+        FEATURES.forEach((f) => { const v = payload.input.spec[featureKey(f.k)]; if (v === 'Yes' || v === 'No') spec[featureKey(f.k)] = v; });
+        const input = { spec, changes: r.changes.map((c) => ({ ...c })), parts: r.parts.map((p) => ({ ...p })) };
+        const lpp = { ...SAP_LPP }, features = { ...DB.featurePrices };
+        const q = quote(input, { snap, lpp, features }, { priceMode });
+        if (Math.abs(q.total - payload.total) > 1) throw new ApiError(409, 'The quote changed while you were working (server total ₹' + Math.round(q.total).toLocaleString('en-IN') + '). Reload the workbench and save again.');
         const prev = DB.versions.filter((v) => v.model === r.model);
         const m = MODELS.find((x) => x.id === r.model)!;
         const v: Version = {
           id: 'VER-' + (1100 + DB.versions.length), model: r.model, req: reqId, v: prev.length + 1, quarter: 'Q4 2026', basis: payload.basis,
-          on: '2026-11-11', by: u.id, source: payload.source, status: 'DRAFT', note: payload.note || '', snap: payload.snap, excl: payload.excl,
-          total: payload.total, material: payload.material, sentTo: 'sourcing@' + m.brand.toLowerCase() + '.example',
+          on: '2026-11-11', by: u.id, source: payload.source === 'Manual' ? 'Manual' : 'AICM', status: 'DRAFT', note: String(payload.note || '').slice(0, 1000), snap: { ...snap },
+          input, lpp, features, priceMode,
+          total: q.total, material: q.material, sentTo: 'sourcing@' + m.brand.toLowerCase().replace(/\s+/g, '') + '.example',
         };
         DB.versions.push(v);
         r.status = 'COSTED';
@@ -213,7 +427,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         return v;
       }),
 
-    versions: () => call('GET', '/api/costing/versions', () => { me(); return DB.versions; }, 200),
+    versions: () => call('GET', '/api/costing/versions', () => { allow('costing:read', 'Quotes are visible to the costing team only'); return DB.versions; }, 200),
 
     sapBom: (code) =>
       call('GET', '/api/sap/bom/' + code + '?plant=1100&usage=1', () => {
@@ -223,8 +437,14 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         return m;
       }, 500),
 
-    sapLpp: (code) =>
-      call('GET', '/api/sap/lpp?material=' + code, () => { allow('sap:read', 'LPP is visible to the costing team only'); return true; }, 400),
+    sapLpp: (materials) =>
+      call('GET', '/api/sap/lpp?material=' + (Array.isArray(materials) ? materials.slice(0, 200).map(String).join(',') : ''), () => {
+        allow('sap:read', 'LPP is visible to the costing team only');
+        if (!Array.isArray(materials) || materials.length > 200 || !materials.every((pc) => typeof pc === 'string' && pc.length <= 40)) throw new ApiError(400, 'Ask for up to 200 part codes at a time');
+        const outMap: LppMap = {};
+        materials.forEach((pc) => { if (own(SAP_LPP, pc)) outMap[pc] = SAP_LPP[pc]; });
+        return outMap;
+      }, 400),
 
     scenarios: () =>
       call('GET', '/api/simulations', () => { allow('costing:read', 'Simulations are visible to the costing team only'); return DB.scenarios; }, 200),
@@ -256,6 +476,8 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
 
     resetDemo: () =>
       call('POST', '/api/admin/reset-demo', () => {
+        // Demo convenience (palette and Admin): any signed-in user. A real API must restrict this to admins or drop it.
+        me();
         DB = persist ? resetDB() : freshDB();
       }, 200),
   };

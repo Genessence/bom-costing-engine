@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { LineChart } from '../../components/charts/LineChart';
 import { BrandDot, StatusPill } from '../../components/ui';
 import { canOpen } from '../../domain/permissions';
-import { BRANDS, EXCLUSIVES, IDU_CHASSIS, MODELS, ODU_CHASSIS } from '../../domain/seed';
+import { BRANDS, FEATURES, IDU_CHASSIS, MODELS, ODU_CHASSIS, modelById } from '../../domain/seed';
 import { useSession, useUser } from '../../state/session';
 import { useUiState } from '../../state/uiMemory';
 
@@ -32,7 +32,7 @@ export function Library() {
               <div key={m.id} className="leaf" role="button" tabIndex={0} aria-pressed={selId === m.id}
                 onClick={() => pick(m.id)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(m.id); } }}
                 style={selId === m.id ? { background: 'var(--mint-wash)' } : undefined}>
-                <span className="chip">{m.idu} + {m.odu}</span>{m.code}<span className="ct">{m.tr} TR</span>
+                <span className="chip">{m.idu} + {m.odu}</span>{m.code}<span className="ct">{m.k}</span>
               </div>
             ))}
           </details>
@@ -51,8 +51,10 @@ export function Library() {
           <tr><td className="muted">Customer</td><td><BrandDot b={m.brand} /></td></tr>
           <tr><td className="muted">Path</td><td className="small">{m.brand} / {m.series} / {m.idu} + {m.odu} / {m.code}</td></tr>
           <tr><td className="muted">Chassis</td><td>{IDU_CHASSIS[m.idu].label}<br />{ODU_CHASSIS[m.odu].label}</td></tr>
-          <tr><td className="muted">Rating</td><td>{m.tr} TR, {m.star}-star, ISEER {m.iseer}</td></tr>
-          <tr><td className="muted">Exclusive parts</td><td className="small">{m.excl.map((k) => EXCLUSIVES[k].name).join(', ')}</td></tr>
+          <tr><td className="muted">Rating</td><td>{m.k} ({m.tr.toFixed(1)}T), {m.star}-star, ISEER {m.iseer}, {m.type}</td></tr>
+          <tr><td className="muted">Base model</td><td>{m.base ? <Link to={'/models/' + m.base}>{modelById(m.base)?.name}</Link> : 'This is a base model'}</td></tr>
+          <tr><td className="muted">Cost-impact features</td><td className="small">{m.features.length ? m.features.map((k) => FEATURES.find((f) => f.k === k)?.label).join(', ') : 'None'}</td></tr>
+          <tr><td className="muted">New parts</td><td className="small">{m.parts.length ? m.parts.map((p) => p.desc).join(', ') : 'None'}</td></tr>
         </tbody></table>
         {showCost && vs.length ? <>
           <h3 style={{ margin: '16px 0 6px' }}>Quote trend</h3>

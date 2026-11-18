@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../api';
 import { Avatar, BrandDot, busyLabel, Loaded, person, StatusPill } from '../../components/ui';
-import { specLabel } from '../../domain/engine';
+import { specLabel, validateSpec } from '../../domain/engine';
 import { fmt } from '../../domain/format';
 import { canOpen } from '../../domain/permissions';
 import { ENGINEERS, IDU_CHASSIS, MODELS, ODU_CHASSIS } from '../../domain/seed';
@@ -37,6 +37,7 @@ function Detail({ x }: { x: Request }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
+  const check = validateSpec(x.spec, x.tbd, x.ref);
   const load = (eid: string) => data.requests.filter((q) => q.assignee === eid && ['RND', 'ALLOCATED', 'RETURNED', 'SUBMITTED'].includes(q.status)).length;
 
   const allocate = async () => {
@@ -88,18 +89,24 @@ function Detail({ x }: { x: Request }) {
     action = role === 'lead' ? (
       <div className="panel"><div className="panel-h"><h3>Review the spec</h3></div><div className="panel-b">
         <p className="small sub" style={{ marginTop: 0 }}>Approving locks the spec for costing. Returning sends it back to {person(x.assignee).name} with your note.</p>
+        <div className="row-x small" style={{ marginBottom: 8 }}>
+          <span className="chip mint">{check.counts.filled} filled</span><span className="chip warn">{check.counts.tbd} TBD</span><span className="chip warn">{check.counts.tbc} TBC</span><span className="chip">{check.counts.blank} blank</span>
+          {check.warnings.length ? <span className="chip up">{check.warnings.length} warning{check.warnings.length > 1 ? 's' : ''}</span> : null}
+        </div>
+        {!check.canApprove ? <div className="note warn-note" role="status"><b>Approval is blocked.</b> {check.blockers.join('. ')}. Return it to R&amp;D, or open the spec sheet to see each field.</div> : null}
         <textarea className="inp" id="dec-note" ref={noteRef} rows={2} placeholder="Note for R&D (optional when approving)" aria-label="Note for R&D" value={note} onChange={(e) => setNote(e.target.value)} />
         <div className="row-x" style={{ marginTop: 10 }}>
           <button className="btn" onClick={() => nav('/spec/' + x.id)}>Open spec sheet</button><span className="spacer"></span>
           <button className="btn danger" onClick={() => decide(false)} disabled={!!busy}>{busyLabel(busy === 'return', 'Return to R&D', 'Saving')}</button>
-          <button className="btn primary" onClick={() => decide(true)} disabled={!!busy}>{busyLabel(busy === 'approve', 'Approve spec', 'Saving')}</button>
+          <button className="btn primary" onClick={() => { if (check.canApprove) void decide(true); }} disabled={!!busy} aria-disabled={!check.canApprove || undefined} aria-describedby={check.canApprove ? undefined : 'approveBlocked'}>{busyLabel(busy === 'approve', 'Approve spec', 'Saving')}</button>
+          {!check.canApprove ? <span id="approveBlocked" className="sr-only">Approval is blocked until the spec is complete</span> : null}
         </div>
       </div></div>
     ) : <div className="note">Spec submitted. Waiting for {person(x.lead).name} to approve.</div>;
   } else if (['APPROVED', 'COSTING'].includes(x.status)) {
     action = role === 'costing' ? (
       <div className="panel"><div className="panel-b row-x"><div style={{ flex: 1 }}><b>Spec approved and locked</b>
-        <div className="small sub">Open the costing workbench. Chassis {m.idu} + {m.odu} base cost is pulled automatically.</div></div>
+        <div className="small sub">Open the costing workbench. The base model's chassis cost is pulled automatically, then the change points, new parts and features are added.</div></div>
         <button className="btn primary" onClick={() => nav('/costing/' + x.id)}>Open costing workbench</button></div></div>
     ) : <div className="note">Spec approved. The costing team is pricing this model.</div>;
   } else if (x.status === 'COSTED') {
@@ -131,7 +138,7 @@ function Detail({ x }: { x: Request }) {
           {action}
           <div className="panel"><div className="panel-h"><h3>Request details</h3></div><div className="panel-b" style={{ overflowX: 'auto' }}><table className="tbl"><tbody>
             <tr><td className="muted">Customer / brand</td><td><BrandDot b={m.brand} /></td><td className="muted">Model code</td><td><b>{m.code}</b></td></tr>
-            <tr><td className="muted">Chassis</td><td>{IDU_CHASSIS[m.idu].label}<br />{ODU_CHASSIS[m.odu].label}</td><td className="muted">Capacity</td><td>{m.tr} TR, {m.star}-star, ISEER {m.iseer}</td></tr>
+            <tr><td className="muted">Chassis</td><td>{IDU_CHASSIS[x.spec.iduCh]?.label ?? x.spec.iduCh}<br />{ODU_CHASSIS[x.spec.oduCh]?.label ?? x.spec.oduCh}</td><td className="muted">Capacity</td><td>{x.spec.model || m.k} · {x.spec.ton} · {x.spec.star} · ISEER {x.spec.iseer || '—'}</td></tr>
             <tr><td className="muted">Received</td><td>{x.received}, {x.via}</td><td className="muted">Reply due</td><td>{x.due}</td></tr>
             <tr><td className="muted">Team lead</td><td>{x.lead ? <><Avatar id={x.lead} size={22} /> {person(x.lead).name}</> : 'Not allocated'}</td><td className="muted">R&amp;D engineer</td><td>{x.assignee ? <><Avatar id={x.assignee} size={22} /> {person(x.assignee).name}</> : '—'}</td></tr>
           </tbody></table></div></div>

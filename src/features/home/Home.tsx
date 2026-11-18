@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Avatar, BrandDot, Loaded, person, StatusPill } from '../../components/ui';
 import { LineChart } from '../../components/charts/LineChart';
-import { compute } from '../../domain/engine';
+import { quoteModel } from '../../domain/engine';
 import { fmt } from '../../domain/format';
 import { queueFor } from '../../domain/permissions';
 import { COLORS, COMMODITIES, MODELS } from '../../domain/seed';
@@ -23,7 +23,7 @@ const model = (id: string) => MODELS.find((m) => m.id === id)!;
 
 export function Home() {
   const u = useUser();
-  const { data, snap, mode, refresh } = useSession();
+  const { data, ctx, mode, refresh } = useSession();
   const nav = useNavigate();
   const [drawer, setDrawer] = useState(false);
   const state = useLoad(() => refresh('requests', 'audit'), []);
@@ -35,7 +35,7 @@ export function Home() {
       const mine = reqs.filter((r) => queueFor(u, r));
       const cu = COMMODITIES.find((c) => c.code === 'CU')!;
       const rows = u.role === 'costing'
-        ? MODELS.map((m) => { const c = compute(m, snap); return { m, total: c.total, cuShare: c.byMat.CU / c.material }; }).sort((a, b) => b.cuShare - a.cuShare)
+        ? MODELS.map((m) => { const c = quoteModel(m, ctx); return { m, total: c.total, cuShare: c.byMat.CU / c.material }; }).sort((a, b) => b.cuShare - a.cuShare)
         : [];
       return (
         <>

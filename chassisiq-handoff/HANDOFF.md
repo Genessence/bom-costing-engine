@@ -38,7 +38,7 @@ src/
     inspector.ts                    ← request log + busy state for the API pill
   components/  Shell, Ticker, SourceSwitch, RoleSwitch, CommandPalette, Drawer, Toasts, ApiInspector, StatusPill, Avatar, charts/*
   features/
-    login/ home/ requests/ spec/ costing/ commodities/ simulation/ bom/ history/ customer/ library/ admin/
+    login/ home/ requests/ spec/ models/ costing/ commodities/ simulation/ bom/ history/ customer/ library/ admin/
 ```
 
 ## Modules and routes
@@ -48,13 +48,14 @@ src/
 | `/login` | Role picker (5 main users + 4 extra) | all |
 | `/home` | Command centre: pipeline, "needs your action", copper exposure (costing only), copper quarterly chart, activity | all |
 | `/requests`, `/requests/:id` | List with filters; detail with 7-step flow, role-specific action panel, timeline, spec change log; "Log a customer request" drawer | all |
-| `/spec`, `/spec/:id` | 72-row spec sheet; editable only by the assigned R&D engineer while status is RND/ALLOCATED/RETURNED; changed fields highlighted; internal costing section visible to Costing only | lead, rnd, costing |
-| `/costing`, `/costing/:id` | Queue; workbench: hero total + delta vs last version, clickable unit drawing (filters parts), waterfall, common parts table, exclusive parts add/remove/edit price, overheads with capped contingency, rates used, weight donut, LPP vs SAP average toggle, previous versions, save-version drawer | costing |
+| `/spec`, `/spec/:id` | Amber "SAC INV Specs" layout (see *Amber template*): pictures with lightbox, ~100 rows, computed half load, reverse valve only for Heat & Cool, part-code dropdowns from the approved-parts master, TBD owner + due date, base model / change point list / new part list, completeness panel with jump-to-field warnings, .xlsx import with preview diff, customer/internal .xlsx export. Editable only by the assigned R&D engineer while RND/ALLOCATED/RETURNED; the internal costing summary is visible and editable by Costing only | all |
+| `/models`, `/models/:id` | Model master (Amber's Schedule tab); per model an Overview tab and a Development timeline tab (SVG Gantt, today line, late flags, editable dates that move every later milestone) | all; dates editable by lead and R&D |
+| `/costing`, `/costing/:id` | Queue; workbench: hero total + delta vs last version, clickable unit drawing (filters parts), waterfall base → change points → new parts → features → overheads → quote, change-point cost inputs, new-part price inputs, feature Yes/No toggles and shared adder prices, "Cost estimated, part code missing" flags, coil copper working, chassis parts table, overheads with capped contingency, rates used, weight donut, LPP vs SAP average toggle, previous versions, save-version drawer | costing |
 | `/commodities` | Commodity master. AICM mode: spot, Q1, Q2, Q3 avg (used), sync button. Manual mode: editable rates, upload rates sheet, "last quote used" column. Side panel: trend chart + landed-cost working per commodity | costing |
 | `/simulation` | 7 sliders (±30%), presets (copper to ₹1,700/kg landed, rupee −3%, metals −8%, compressor +10%), model selection, baseline vs scenario table, annual impact, per-commodity diverging bars, saved scenarios | costing |
 | `/bom` | Model code → animated 5-step SAP fetch → KPIs, BOM breakup with SAP moving average vs LPP and gap, material roll-up donut | costing |
-| `/history`, `/history/:verId` | Searchable versions; pick one to see details, pick two to compare (rate effect vs scope effect, rate table, parts added/removed) | costing |
-| `/customer/:verId` | Customer view (55 rows) vs internal view (72 rows); email compose; send from system | costing |
+| `/history`, `/history/:verId` | Searchable versions; pick one to see details, pick two to compare (rate effect vs scope effect, rate table, features / new parts / change points added or removed) | costing |
+| `/customer/:verId` | Customer view vs internal view of the spec frozen in the version (customer drops the internal section, base model, change points and new parts; rows that don't apply, e.g. reverse valve on Cool only, are dropped too); customer .xlsx export; email compose; send from system | costing |
 | `/library`, `/library/:modelId` | Customer → series → model tree with search; model card with quote trend (costing only) and requests | all |
 | `/admin` | Users, permissions matrix, audit trail, reset demo data | admin |
 
@@ -78,20 +79,28 @@ Landed cost per commodity:
 - Import (compressor, HSN 8414 30 00): `CIF×FX + BCD 15% + AIDC 2.25% + SWS 10% on (BCD+AIDC) + clearing 1.5%`. IGST 18% is shown but **not** costed (input credit).
 - Flat (refrigerant): supplier rate.
 
-Line cost:
-- Material line: `kg × chassis scale × (1 + scrap) × landed rate + process cost`
-- Compressor: `landed × chassis compressor factor`
-- Bought-out: LPP (or the SAP moving average when toggled), scaled by chassis
+Line cost (`chassisCost(spec, …)`, priced on the spec's own chassis):
+- Copper lines come from the coil spec: `hairpins × 2 × tube length × kg/m(OD, wall)` for evaporator and condenser, plus liquid/gas pipe runs; `(1 + scrap) × landed rate + process`. Simplified (no return bends or headers).
+- Other material lines: `kg × chassis scale × (1 + scrap) × landed rate + process cost`
+- Compressor: `landed × cpFactor` of the GMCC model on the spec (approved-parts master)
+- Bought-outs with a part slot (IDU/ODU controller, fan motors, EEV, reverse valve, service valves): LPP of the spec's part code; a blank part code falls back to the chassis default and is flagged "Cost estimated, part code missing"
+- Spec values that are blank, TBD or TBC are borrowed from the base model and listed as estimated
 
-Totals:
-- `material = common + exclusive` (exclusive credits are negative)
+Totals (`quote(input, ctx, opts)`):
+- `baseCost` = chassis cost of the base model (Amber CBU row picked on the spec)
+- Change points: auto rows apply each differing geometry / chassis / part-code key to the base one at a time; each step's material delta is that row's effect, so they sum exactly to `self − base`. Manual rows are priced by Costing.
+- New parts: LPP × qty (or Costing's price); features: Yes on the spec × shared adder price
+- `material = baseCost + change points + new parts + features`
 - `cost = material + assembly (₹420 + ₹610) + freight 1.2% + warranty 2% + contingency`, where `contingency = min(₹1,00,000 ÷ lot 2,500, 0.6% × material)`
 - `quote = cost × 1.08`
 
-Seed check values (AICM mode, Q3 snapshot):
+Seed check values (AICM mode, Q3 snapshot; re-baselined for the Amber template):
 - Copper landed ₹1,490.52/kg
-- Voltas VL-183V-3S = ₹29,031/set
-- Daikin DK-FTKM18-5S = ₹30,148/set
+- Voltas VL-183V-3S = ₹28,613/set
+- Daikin DK-FTKM18-5S = ₹31,949/set
+- Amber CBU 22K 3S = ₹32,441/set; 22K 5S INV sample with base CBU 22K 3S = ₹36,983/set
+- Coil copper on the 22K 5S INV sample: evaporator 1.30 kg (0.21 wall), 1.48 kg at 0.24 wall, condenser 4.43 kg
+- Daikin v1 → v3: rate effect +₹2,168, scope effect −₹128
 
 Write unit tests for these.
 
@@ -103,18 +112,26 @@ Write unit tests for these.
 | GET | /api/requests | list |
 | POST | /api/requests | log a request |
 | PATCH | /api/requests/:id/allocate | lead only |
-| PUT | /api/requests/:id/spec | R&D only; writes the spec log |
+| PUT | /api/requests/:id/spec | R&D only; `{fields, changes, parts, tbd}`; validates keys and lengths; writes the spec log |
+| PUT | /api/requests/:id/spec/internal | Costing only; internal costing summary |
+| PUT | /api/requests/:id/pictures/:slot | R&D only; PNG/JPEG/WebP data URL ≤ 700k chars |
 | POST | /api/requests/:id/submit | R&D submits the spec |
-| POST | /api/requests/:id/approve, /return | lead only; return requires a note |
+| POST | /api/requests/:id/approve, /return | lead only; return requires a note; approve returns 400 while required fields are blank or a TBD has no owner/due date |
 | POST | /api/costing/:id/start | moves APPROVED → COSTING |
 | GET | /api/chassis/:code | chassis master |
 | GET | /api/commodities?source=aicm\|manual | commodity master |
 | POST | /api/integrations/aicm/sync | refresh from AICM |
 | PUT | /api/commodities/manual | save manual rates |
 | POST | /api/commodities/manual/upload | rates sheet upload |
-| POST | /api/costing/:reqId/versions | freezes snapshot, exclusives, total |
+| POST | /api/costing/:reqId/versions | the server rebuilds the input from the stored request (only feature Yes/No may be toggled), re-prices it with its own LPP and feature prices, rejects with 409 if the client total differs by more than ₹1, and freezes input, rates, LPP, feature prices and price mode so the version reproduces its total |
+| GET | /api/costing/versions | Costing only |
+| PUT | /api/costing/:id/entries | Costing only, costable statuses: `{cpCost, partPrice}` by row id, `null` clears. Stored on the request so every screen prices with them |
+| GET | /api/models | model master + timelines |
+| PUT | /api/models/:id/timeline | lead and R&D; 8 ISO dates in order |
+| GET | /api/parts | approved-parts master (no prices) |
+| GET, PUT | /api/feature-prices | read: all; write: Costing, 0–1,00,000 |
 | GET | /api/sap/bom/:modelCode | BOM from SAP |
-| GET | /api/sap/lpp?material= | latest purchase prices |
+| GET | /api/sap/lpp?material=a,b,… | latest purchase prices, up to 200 codes |
 | POST | /api/simulations | save a scenario |
 | POST | /api/mail/send | send the customer sheet |
 | GET | /api/audit | audit trail |
@@ -125,12 +142,39 @@ Write unit tests for these.
 2. Navdeep allocates to Ritika (default selection); status becomes RND.
 3. Ritika edits ISEER; the field highlights; submitting saves the change, logs it and sets SUBMITTED.
 4. Navdeep returning without a note is blocked; approving sets APPROVED.
-5. Vivek opens the workbench: total, unit drawing zone filter, add/remove exclusive part, edit price, LPP/average toggle all update live.
+5. Vivek opens the workbench: total, unit drawing zone filter, change-point cost and new-part price edits, feature toggles, adder price edits and the LPP/average toggle all update live; the waterfall shows base → change points → new parts → features → overheads → quote.
 6. Saving a version freezes the rates; the app routes to the customer sheet; sending validates the email and sets SENT.
 7. The AICM/Manual switch changes the totals everywhere; manual edits and upload work; manual mode hides the AICM columns.
 8. The simulation copper preset lands at ~₹1,700/kg; the table and bars update; scenarios save and load.
 9. SAP BOM fetch animates the 5 steps; an unknown code shows an error toast.
-10. History: comparing Daikin v1 with v3 shows rate effect +₹2,018 and scope effect −₹128.
+10. History: comparing Daikin v1 with v3 shows rate effect +₹2,168 and scope effect −₹128, with the scope chips listing what changed.
 11. Rahul and Ritika cannot open Costing (padlocked tab and restricted page); the mock API returns 403 on forbidden actions.
 12. Admin reset restores the seed; Ctrl+K palette navigation works; the API pill logs calls.
 13. Responsive down to 390px, visible keyboard focus, reduced motion respected.
+14. The seeded 22K 5S INV (REQ-2611-024) matches Amber's sample sheet; its completeness panel shows the wall-thickness (0.21 vs 0.24) and pipe-size warnings, and the lead cannot approve it (condenser wall and base model blank, R32 charge TBD with no owner). Return → Ritika fills them → submit → approve works.
+15. Pictures: upload resizes to ≤ 800 px, thumbnail opens a lightbox, Esc closes it; non-images are rejected.
+16. Import `docs/amber/Sample_spec_sheet.xlsx`: the preview lists only the fields that would change and any unmapped cells; nothing changes until "Load into the draft", and nothing saves until Save.
+17. Export: the customer .xlsx has no internal section, base model, change points or new parts; the internal .xlsx (Costing) has them.
+18. Model master: 6 Amber CBU Schedule rows plus brand models; moving a milestone date moves every later one by the same days; overdue open milestones show as late, with the today line on the Gantt.
+19. R&D, leads and KAM never receive internal rows (including in the spec change log), change-point costs, part prices, compressor cost factors, or quoted prices / customer emails in the request timeline from any API response (only the wall reference used by the warning).
+20. Change points always add up exactly to the chassis difference, for blank, TBD, TBC or invalid values on any key. A change point's cost resets when R&D changes what the row says; a new part's price resets when its part code changes.
+21. Saving a version with unpriced rows, estimated part codes or zero-priced values needs an explicit acknowledgement in the save drawer.
+
+## Amber template
+
+Source: `docs/amber/Sample_spec_sheet.xlsx` (Amber's "SAC INV Specs" and "Schedule" tabs). Labels are in column B (group) and D (sub-label), values in E. `src/domain/amberXlsx.ts` maps rows ⇄ spec keys; `src/lib/xlsxIo.ts` reads and writes files with SheetJS (loaded on demand).
+
+- Chassis codes: IDU i2 (970 mm), i3 (860 mm), i4 (1100 mm); ODU A20, A20-A, A22+Ext, A24, A28. Ratings use K naming (12K, 18K, 22K, 24K).
+- Approved parts: Megmeet controllers, GMCC compressors, Welling fan motors (plus demo EEV, reverse and service valves), each linked to an LPP.
+- Validation rules (warnings, never block): coil vs internal wall thickness; liquid line not smaller than gas line; pipe sizes vs service valves; EEV selected with no EEV part code; reverse valve on a Cool-only model; half load not equal to full load ÷ 2. Blockers: blank required fields, TBD without owner and due date.
+- Timeline defaults between milestones: +10, +7, +20, +10 (from the Schedule), then +7, +15, +30 (assumed).
+
+### Rules the real backend must keep (from the security review)
+- Redact per role on every response: internal `i*` keys (also in `specLog`), change-point `cost`, new-part `price`, `cpFactor`, prices and emails in `hist`.
+- Validate each spec value against its row: listed option, number/TBD/TBC, approved part code for the slot, Amber CBU base model. Wall thickness must be under half the tube OD.
+- Never trust client totals (see versions). Generate row ids server-side and reject duplicates.
+- Lock the internal summary once a quote is SENT. Timeline dates must be real calendar dates in order.
+- Spreadsheet parsing: zip magic-byte check, bounded rows/columns, no formulas/HTML/VBA; on a server, add memory and time limits.
+- `resetDemo` is open to any signed-in user as a demo convenience; a real API must restrict it to admins or drop it.
+- Pictures: re-encode server-side, check magic bytes and decoded size, store in object storage and return URLs.
+- Use `Object.hasOwn`/Maps for user-supplied keys and Zod `.strict()` schemas for every body.

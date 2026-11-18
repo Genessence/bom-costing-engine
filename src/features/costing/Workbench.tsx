@@ -5,13 +5,13 @@ import { Donut } from '../../components/charts/Donut';
 import { Waterfall, type WaterfallStep } from '../../components/charts/Waterfall';
 import { Drawer } from '../../components/Drawer';
 import { busyLabel, Loaded, person, Swatch } from '../../components/ui';
-import { compute } from '../../domain/engine';
+import { COIL_NOTE, quote, specLabel } from '../../domain/engine';
 import { fmt, fmtIdx } from '../../domain/format';
 import { COSTABLE_STATUSES } from '../../domain/permissions';
 import {
-  COLORS, COMMODITIES, EXCLUSIVES, IDU_CHASSIS, MAT_NAME, matColor, MODELS, ODU_CHASSIS, OVERHEADS, QUARTER_BASIS, STATUS, ZONE_NAME,
+  BASE_MODELS, COLORS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, MAT_NAME, matColor, MODELS, ODU_CHASSIS, OVERHEADS, QUARTER_BASIS, STATUS, ZONE_NAME,
 } from '../../domain/seed';
-import type { CostLine, ExclusiveKey, MatCode, PriceMode, Request, WeightCode } from '../../domain/types';
+import type { CostLine, FeatureKey, MatCode, PriceMode, QuoteInput, Request, WeightCode } from '../../domain/types';
 import { useSession } from '../../state/session';
 import { useToast } from '../../state/toasts';
 import { useUiState } from '../../state/uiMemory';
@@ -23,8 +23,8 @@ const WEIGHT_KEYS: WeightCode[] = ['CU', 'AL', 'ST', 'PL', 'RF'];
 
 interface WbState {
   reqId: string;
-  excl: ExclusiveKey[];
-  exPrice: Partial<Record<ExclusiveKey, number>>;
+  /** Feature Yes/No toggled on this quote (overrides the spec value). */
+  feat: Partial<Record<FeatureKey, boolean>>;
   priceMode: PriceMode;
   zone: string | null;
   unit: 'all' | 'IDU' | 'ODU';
@@ -39,7 +39,7 @@ export function Workbench() {
     if (!x || !ok) return;
     const m = model(x.model);
     const [, , com, req] = await Promise.all([
-      api.chassis(m.idu), api.chassis(m.odu), api.commodities(mode), api.startCosting(x.id, mode === 'aicm' ? 'AICM' : 'Manual'),
+      api.chassis(IDU_CHASSIS[x.spec.iduCh] ? x.spec.iduCh : m.idu), api.chassis(ODU_CHASSIS[x.spec.oduCh] ? x.spec.oduCh : m.odu), api.commodities(mode), api.startCosting(x.id, mode === 'aicm' ? 'AICM' : 'Manual'),
     ]);
     patch({ com });
     if (req.status !== x.status) patch({ requests: data.requests.map((r) => (r.id === req.id ? req : r)) });
@@ -59,54 +59,98 @@ export function Workbench() {
 }
 
 function Bench({ x }: { x: Request }) {
-  const { data, snap, mode, basisLabel, refresh } = useSession();
+  const { data, ctx, snap, mode, basisLabel, refresh, patch } = useSession();
   const toast = useToast();
   const nav = useNavigate();
   const m = model(x.model);
-  const fresh = (): WbState => ({ reqId: x.id, excl: m.excl.slice(), exPrice: {}, priceMode: 'lpp', zone: null, unit: 'all' });
-  const [stored, setW] = useUiState<WbState>('wb', fresh);
-  const w = stored.reqId === x.id ? stored : fresh();
+  const fresh = (): WbState => ({ reqId: x.id, feat: {}, priceMode: 'lpp', zone: null, unit: 'all' });
+  const [stored, setW] = useUiState<WbState>('wb:' + x.id, fresh);
+  const w = stored.reqId === x.id && stored.feat ? stored : fresh();
   const upd = (p: Partial<WbState>) => setW({ ...w, ...p });
   const [drawer, setDrawer] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [addKey, setAddKey] = useState<ExclusiveKey | ''>('');
 
-  const c = compute(m, snap, { excl: w.excl, exPrice: w.exPrice, priceMode: w.priceMode });
-  const cAlt = compute(m, snap, { excl: w.excl, exPrice: w.exPrice, priceMode: w.priceMode === 'lpp' ? 'avg' : 'lpp' });
+  const spec = { ...x.spec };
+  (Object.keys(w.feat) as FeatureKey[]).forEach((k) => { spec[featureKey(k)] = w.feat[k] ? 'Yes' : 'No'; });
+  const input: QuoteInput = { spec, changes: x.changes, parts: x.parts };
+  const opts = { priceMode: w.priceMode };
+  const c = quote(input, ctx, opts);
+  const cAlt = quote(input, ctx, { ...opts, priceMode: w.priceMode === 'lpp' ? 'avg' : 'lpp' });
   const vers = data.versions.filter((v) => v.model === m.id).sort((a, b) => a.v - b.v), last = vers[vers.length - 1];
   const lines = c.lines.filter((l) => (!w.zone || l.unit + ':' + l.zone === w.zone) && (w.unit === 'all' || l.unit === w.unit));
   const R = c.R;
+  const base = BASE_MODELS.find((b) => b.id === c.baseModel);
+  const iduCh = IDU_CHASSIS[spec.iduCh] ? spec.iduCh : m.idu, oduCh = ODU_CHASSIS[spec.oduCh] ? spec.oduCh : m.odu;
   const rateTxt = (l: CostLine) => l.type === 'mat' ? `${fmt.n(l.kg, 2)} kg × ${fmt.inr(R[l.m as MatCode], 1)}/kg`
-    : l.type === 'cp' ? `Landed ${fmt.inr(R.CP)} × ${ODU_CHASSIS[m.odu].cp}`
+    : l.type === 'cp' ? `Landed ${fmt.inr(R.CP)} × ${fmt.n(l.cpFactor ?? 1, 2)}`
       : (w.priceMode === 'lpp' ? 'LPP ' : 'SAP avg ') + fmt.inr(w.priceMode === 'lpp' ? l.lpp : l.avg);
+  const autoTotal = c.changeRows.filter((r) => r.auto).reduce((a, b) => a + b.effect, 0);
+  const manualTotal = c.changeRows.filter((r) => !r.auto).reduce((a, b) => a + b.effect, 0);
   const steps: WaterfallStep[] = [
-    { label: 'Chassis common parts', value: c.common, kind: 'add', color: '#22564A' },
-    { label: 'Exclusive parts', value: c.exclusive, kind: 'add', color: COLORS.CU },
-    { label: 'Assembly & testing', value: c.assembly, kind: 'add', color: '#7A8781' },
-    { label: 'Freight & warranty', value: c.freight + c.warranty, kind: 'add', color: '#7A8781' },
-    { label: 'Contingency', value: c.contingency, kind: 'add', color: '#C79A1E' },
+    { label: base ? 'Base model ' + base.code : 'Chassis cost (no base)', value: c.baseCost, kind: 'add', color: '#22564A' },
+    { label: 'Change points from spec', value: autoTotal, kind: 'add', color: autoTotal < 0 ? undefined : COLORS.CU },
+    { label: 'Change points by Costing', value: manualTotal, kind: 'add', color: manualTotal < 0 ? undefined : '#9C6B3F' },
+    { label: 'New parts', value: c.partsTotal, kind: 'add', color: '#5B7F95' },
+    { label: 'Cost-impact features', value: c.featureTotal, kind: 'add', color: '#7B6BA8' },
+    { label: 'Overheads & contingency', value: c.assembly + c.freight + c.warranty + c.contingency, kind: 'add', color: '#7A8781' },
     { label: 'Margin', value: c.margin, kind: 'add', color: '#1E9C94' },
     { label: 'Quote per set', value: c.total, kind: 'total' },
   ];
   const wts = c.weights;
-  const catalogue = (Object.keys(EXCLUSIVES) as ExclusiveKey[]).filter((k) => !w.excl.includes(k));
-  const addSel = addKey && catalogue.includes(addKey) ? addKey : catalogue[0];
   const delta = last ? c.total - last.total : 0;
   const totalW = WEIGHT_KEYS.reduce((a, k) => a + wts[k], 0);
+  const estimated = c.lines.filter((l) => l.estimated);
+  const unpriced = c.changeRows.filter((r) => !r.priced).length + c.partRows.filter((r) => r.source === 'missing').length;
+  const cu = c.self.copper;
 
   const pickZone = (z: string) => upd({ zone: z || null, ...(z ? { unit: 'all' as const } : {}) });
-  const setExPrice = (k: ExclusiveKey, raw: string): boolean => {
-    const v = parseFloat(raw);
-    if (isNaN(v) || v < 0) { toast('Enter a price of zero or more', true); return false; }
-    upd({ exPrice: { ...w.exPrice, [k]: v } });
-    toast('Price updated for this quote');
-    return true;
+  const money = (raw: string, allowNeg: boolean): number | null | undefined => {
+    if (raw.trim() === '') return null; // cleared: back to "to enter" / LPP
+    const v = parseFloat(raw.replace(/[₹,\s]/g, '').replace(/^−/, '-'));
+    if (!Number.isFinite(v) || (!allowNeg && v < 0) || Math.abs(v) > 1_000_000) return undefined;
+    return v;
+  };
+  // Costing's entries are saved on the request straight away, so every screen prices with them.
+  const saveEntry = async (e: { cpCost?: Record<string, number | null>; partPrice?: Record<string, number | null> }): Promise<string | null> => {
+    try {
+      const r = await api.saveCostEntries(x.id, e);
+      patch({ requests: data.requests.map((q) => (q.id === r.id ? r : q)) });
+      return null;
+    } catch (err) { return (err as Error).message; }
+  };
+  const setCp = async (id: string, raw: string): Promise<string | null> => {
+    const v = money(raw, true);
+    if (v === undefined) return 'Enter rupees, negative for a saving';
+    return saveEntry({ cpCost: { [id]: v } });
+  };
+  const setPart = async (id: string, raw: string): Promise<string | null> => {
+    const v = money(raw, false);
+    if (v === undefined) return 'Enter a price of zero or more';
+    return saveEntry({ partPrice: { [id]: v } });
+  };
+  const toggleFeature = (k: FeatureKey, on: boolean) => {
+    upd({ feat: { ...w.feat, [k]: on } });
+    toast((on ? 'Added ' : 'Removed ') + FEATURES.find((f) => f.k === k)!.label + ' on this quote');
+  };
+  const [adderEdit, setAdderEdit] = useState<FeatureKey | null>(null);
+  const setFeaturePrice = async (k: FeatureKey, raw: string): Promise<string | null> => {
+    const v = money(raw, false);
+    if (v == null || v > 100000) return 'Enter a price from 0 to 1,00,000';
+    try {
+      await api.saveFeaturePrices({ [k]: v });
+      await refresh('features');
+      toast(FEATURES.find((f) => f.k === k)!.label + ' adder saved at ' + fmt.inr(v) + ' for all quotes');
+      setAdderEdit(null);
+      return null;
+    } catch (e) { return (e as Error).message; }
   };
   const saveVersion = async (note: string) => {
     setSaving(true);
     try {
+      // The server rebuilds the input from the stored request (plus the feature toggles), re-prices it and freezes
+      // the rates, LPP and feature prices it used; the total sent here is only checked against its own.
       const v = await api.saveVersion(x.id, {
-        snap, excl: w.excl.slice(), total: c.total, material: c.material,
+        input, snap, lpp: ctx.lpp, features: { ...ctx.features }, priceMode: w.priceMode, total: c.total, material: c.material,
         source: mode === 'aicm' ? 'AICM' : 'Manual', basis: mode === 'aicm' ? 'Q3-2026' : 'Manual', note,
       });
       await refresh('requests', 'versions', 'audit');
@@ -120,7 +164,7 @@ function Bench({ x }: { x: Request }) {
     <>
       <div className="page-head">
         <div className="t"><div className="crumbs"><Link to="/costing">Costing</Link> / <Link to={'/requests/' + x.id}>{x.id}</Link></div><h1>{m.name}</h1>
-          <p>{m.code}. Chassis {IDU_CHASSIS[m.idu].label} and {ODU_CHASSIS[m.odu].label}, priced for {QUARTER_BASIS.quoteFor}.</p></div>
+          <p>{spec.model || m.code}. Chassis {IDU_CHASSIS[iduCh].label} and {ODU_CHASSIS[oduCh].label}, priced for {QUARTER_BASIS.quoteFor}.</p></div>
         <div className="row-x">
           <button className="btn" onClick={() => nav('/spec/' + x.id)}>View spec</button>
           <button className="btn" onClick={() => nav('/simulation')}>Simulate rates</button>
@@ -128,16 +172,23 @@ function Bench({ x }: { x: Request }) {
         </div>
       </div>
 
+      {!base ? <div className="note warn-note" style={{ marginBottom: 12 }}><b>No base model on this spec.</b> The whole chassis is priced from the spec rows, so there are no change points. Ask R&amp;D to pick the Amber CBU base model it was derived from.</div> : null}
+      {c.self.missing.length ? <div className="note warn-note" style={{ marginBottom: 12 }} role="status"><b>Priced as zero:</b> {c.self.missing.map(specLabel).join(', ')} {c.self.missing.length > 1 ? 'have' : 'has'} no usable value on the spec{base ? ' or the base model' : ' and there is no base model to borrow from'}. The quote is too low until R&amp;D fills {c.self.missing.length > 1 ? 'them' : 'it'}.</div> : null}
+      {estimated.length || unpriced ? <div className="note warn-note" style={{ marginBottom: 12 }} role="status">
+        {estimated.length ? <span><b>Cost estimated, part code missing:</b> {estimated.map((l) => l.name).join(', ')} priced from the chassis default. </span> : null}
+        {unpriced ? <span><b>{unpriced} row{unpriced > 1 ? 's' : ''} without a cost</b> (count as ₹0 until you enter one below).</span> : null}
+      </div> : null}
+
       <section className="cost-hero">
         <div className="l">
           <span className={'pill ' + (mode === 'manual' ? 'manual' : '')}><i></i>{basisLabel}</span>
           <div style={{ marginTop: 14, color: '#9DB8AC', fontSize: 13 }}>Quote price per set (IDU + ODU)</div>
           <div className="big num" id="wbTotal" aria-live="polite">{fmt.inr(c.total)}<small>/set</small></div>
-          {last ? <div style={{ marginTop: 8, fontSize: 13, color: delta > 0 ? '#F08A78' : '#6EDDB4' }}>{delta > 0 ? '▲' : '▼'} {fmt.inr(Math.abs(delta))} ({fmt.pct(delta / last.total)}) vs v{last.v} sent {last.on}, {last.quarter}</div> : null}
+          {last ? <div style={{ marginTop: 8, fontSize: 13, color: delta > 0 ? '#F08A78' : '#6EDDB4' }}>{delta > 0 ? '▲' : '▼'} {fmt.inr(Math.abs(delta))} ({fmt.pct(delta / last.total)}) vs v{last.v} {last.status === 'SENT' ? 'sent' : 'saved'} {last.on}, {last.quarter}</div> : null}
           <div className="meta">
-            <div><b className="num">{fmt.inr(c.material)}</b>Material</div>
-            <div><b className="num">{c.lines.length} of {c.lines.length + c.exLines.length}</b>Parts from chassis master ({Math.round((c.lines.length / (c.lines.length + c.exLines.length)) * 100)}%)</div>
-            <div><b className="num">{fmt.inr(c.exclusive)}</b>Exclusive ({w.excl.length} items)</div>
+            <div><b className="num">{fmt.inr(c.baseCost)}</b>{base ? 'Base ' + base.code : 'Chassis (no base)'}</div>
+            <div><b className="num">{c.changeTotal >= 0 ? '+' : '−'}{fmt.inr(Math.abs(c.changeTotal))}</b>Change points ({c.changeRows.length})</div>
+            <div><b className="num">+{fmt.inr(c.partsTotal + c.featureTotal)}</b>New parts + features</div>
             <div><b className="num">{fmt.n(wts.CU, 2)} kg</b>Copper per set</div>
           </div>
         </div>
@@ -154,11 +205,66 @@ function Bench({ x }: { x: Request }) {
 
       <div className="grid g-main" style={{ marginTop: 16 }}>
         <div className="grid" style={{ alignContent: 'start' }}>
-          <div className="panel"><div className="panel-h"><h3>How the price builds up</h3><span className="small muted">Hover a bar for values</span></div>
-            <div className="panel-b"><Waterfall steps={steps} w={680} h={260} /></div></div>
+          <div className="panel"><div className="panel-h"><h3>How the price builds up</h3><span className="small muted">Values are listed in the tables below</span></div>
+            <div className="panel-b"><Waterfall steps={steps} w={760} h={270} />
+              <p className="small sub" style={{ marginBottom: 0 }}>Base model chassis cost + change points + new parts + cost-impact features = material {fmt.inr(c.material)}; overheads and margin go on top.</p></div></div>
+
+          <div className="panel"><div className="panel-h"><h3>Change points vs {base ? base.code : 'base model'}</h3><span className="chip">{c.changeRows.length} rows</span></div>
+            <div className="panel-b" style={{ overflowX: 'auto' }}>
+              <p className="small sub" style={{ marginTop: 0 }}>Rows from the spec are priced by the engine, one change at a time on top of the base, so they add up to exactly the chassis difference. Enter a cost for the rows R&amp;D added by hand (saved on the request; clear it to unset).</p>
+              <table className="tbl"><thead><tr><th>Change</th><th>From</th><th>To</th><th className="r">Cost effect</th></tr></thead><tbody>
+                {c.changeRows.map((r) => (
+                  <tr key={r.id}>
+                    <td><b>{r.label || 'Unnamed change'}</b>{r.auto ? <div className="small muted">From the spec</div> : <div className="small muted">Added by R&amp;D</div>}</td>
+                    <td className="muted">{r.from}</td><td>{r.to}</td>
+                    <td className="r">{r.auto
+                      ? <span className={'num ' + (r.effect > 0 ? 'diff-up' : r.effect < 0 ? 'diff-dn' : '')}>{r.effect >= 0 ? '+' : '−'}{fmt.inr(Math.abs(r.effect))}</span>
+                      : <MoneyCell key={r.id + ':' + (r.priced ? r.effect : '')} id={'cp-' + r.id} label={'Cost effect for ' + (r.label || 'change point')} value={r.priced ? Math.round(r.effect) : null} onCommit={(v) => setCp(r.id, v)} />}</td>
+                  </tr>
+                ))}
+                {!c.changeRows.length ? <tr><td colSpan={4} className="small muted">{base ? 'Same as the base model.' : 'No base model, so no change points.'}</td></tr> : null}
+              </tbody><tfoot><tr><td colSpan={3}>Change points net</td><td className="r num">{c.changeTotal >= 0 ? '+' : '−'}{fmt.inr(Math.abs(c.changeTotal))}</td></tr></tfoot></table>
+            </div></div>
+
+          <div className="panel"><div className="panel-h"><h3>New parts</h3><span className="chip">{c.partRows.length} items</span></div>
+            <div className="panel-b" style={{ overflowX: 'auto' }}>
+              <p className="small sub" style={{ marginTop: 0 }}>Priced from SAP LPP by part code. Enter a price when a part has no LPP yet; clear it to go back to LPP. Entries are saved on the request.</p>
+              <table className="tbl"><thead><tr><th>Part</th><th>Make</th><th className="r">Qty</th><th className="r">Unit price</th><th className="r">Cost</th></tr></thead><tbody>
+                {c.partRows.map((r) => (
+                  <tr key={r.id}>
+                    <td><b>{r.desc || 'Unnamed part'}</b><div className="small muted">{r.pc || 'No part code'}</div>{r.source === 'missing' ? <div className="small warn-t">No LPP: enter a price</div> : r.source === 'costing' ? <div className="small muted">Price set by Costing</div> : null}</td>
+                    <td className="small">{r.make}</td><td className="r num">{r.qty}</td>
+                    <td className="r"><MoneyCell key={r.id + ':' + r.unitPrice + r.source} id={'np-' + r.id} label={'Unit price for ' + (r.desc || r.pc)} value={r.source === 'costing' ? Math.round(r.unitPrice) : null} placeholder={r.source === 'lpp' ? 'LPP ' + fmt.inr(r.unitPrice) : '₹ to enter'} onCommit={(v) => setPart(r.id, v)} /></td>
+                    <td className="r num">{fmt.inr(r.cost)}</td>
+                  </tr>
+                ))}
+                {!c.partRows.length ? <tr><td colSpan={5} className="small muted">No new parts on this spec.</td></tr> : null}
+              </tbody><tfoot><tr><td colSpan={4}>New parts total</td><td className="r num">{fmt.inr(c.partsTotal)}</td></tr></tfoot></table>
+            </div></div>
+
+          <div className="panel"><div className="panel-h"><h3>Cost-impact features</h3><span className="chip">{c.featureRows.length} on</span></div>
+            <div className="panel-b" style={{ overflowX: 'auto' }}>
+              <p className="small sub" style={{ marginTop: 0 }}>Switching a feature changes this quote straight away. The adder price is shared by every quote, so editing it asks first.</p>
+              <table className="tbl"><thead><tr><th>Feature</th><th>On this quote</th><th className="r">Adder per set</th></tr></thead><tbody>
+                {FEATURES.map((f) => {
+                  const on = /^yes/i.test(spec[featureKey(f.k)] || '');
+                  const changed = f.k in w.feat;
+                  return (
+                    <tr key={f.k}>
+                      <td><b>{f.label}</b>{changed ? <div className="small cu-t">Changed on this quote (spec says {x.spec[featureKey(f.k)] || 'blank'})</div> : null}</td>
+                      <td><label className="switch"><input type="checkbox" role="switch" checked={on} aria-label={f.label + ' on this quote'} onChange={(e) => toggleFeature(f.k, e.target.checked)} /><span aria-hidden="true">{on ? 'Yes' : 'No'}</span></label></td>
+                      <td className="r">{adderEdit === f.k
+                        ? <span className="adder-edit"><MoneyCell key={f.k + ':' + ctx.features[f.k]} id={'fa-' + f.k} label={'Adder price for ' + f.label + ', applies to all quotes'} value={ctx.features[f.k]} autoFocus onCommit={(v) => setFeaturePrice(f.k, v)} onCancel={() => setAdderEdit(null)} />
+                            <span className="small sub">Applies to every quote. Enter saves, Esc cancels.</span></span>
+                        : <span className="row-x" style={{ justifyContent: 'flex-end' }}><span className="num">{fmt.inr(ctx.features[f.k])}</span><button className="btn sm ghost" onClick={() => setAdderEdit(f.k)}>Edit<span className="sr-only"> adder price for {f.label}</span></button></span>}</td>
+                    </tr>
+                  );
+                })}
+              </tbody><tfoot><tr><td colSpan={2}>Features total</td><td className="r num">{fmt.inr(c.featureTotal)}</td></tr></tfoot></table>
+            </div></div>
 
           <div className="panel">
-            <div className="panel-h"><h3>Chassis common parts</h3>
+            <div className="panel-h"><h3>Chassis parts ({spec.model || m.code})</h3>
               <div className="seg" role="group" aria-label="Unit">
                 {([['all', 'Both units'], ['IDU', 'Indoor'], ['ODU', 'Outdoor']] as const).map(([k, l]) => (
                   <button key={k} className={w.unit === k ? 'on' : ''} aria-pressed={w.unit === k} onClick={() => upd({ unit: k, zone: null })}>{l}</button>
@@ -166,46 +272,21 @@ function Bench({ x }: { x: Request }) {
               </div>
             </div>
             <div className="panel-b" style={{ overflowX: 'auto' }}>
-              <p className="small sub" style={{ marginTop: 0 }}>{w.zone ? 'Filtered to ' + w.zone.split(':')[0] + ' ' + ZONE_NAME[w.zone.split(':')[1]] + '. ' : ''}Pulled from the {m.idu} and {m.odu} chassis masters. Material lines re-price from the commodity master; bought-outs use the latest purchase price.</p>
+              <p className="small sub" style={{ marginTop: 0 }}>{w.zone ? 'Filtered to ' + w.zone.split(':')[0] + ' ' + ZONE_NAME[w.zone.split(':')[1]] + '. ' : ''}The {iduCh} and {oduCh} chassis masters with this spec's coils, pipes and part codes. Material lines re-price from the commodity master; bought-outs use the part code's purchase price.</p>
               <table className="tbl"><thead><tr><th>Part</th><th>Unit</th><th>Material</th><th>Basis</th><th className="r">Cost</th></tr></thead><tbody>
                 {lines.map((l) => (
                   <tr key={l.pc}>
-                    <td><b>{l.name}</b><div className="small muted">{l.pc}</div></td>
+                    <td><b>{l.name}</b><div className="small muted">{l.partCode || l.pc}</div>{l.estimated ? <div className="small warn-t">Cost estimated, part code missing</div> : null}</td>
                     <td><span className="chip">{l.unit}</span></td>
                     <td><Swatch color={l.type === 'bo' ? '#9AA8A1' : matColor(l.type === 'cp' ? 'CP' : l.m!)}>{l.type === 'bo' ? 'Bought-out' : MAT_NAME[l.type === 'cp' ? 'CP' : (l.m as MatCode)]}</Swatch></td>
                     <td className="small sub">{rateTxt(l)}</td>
                     <td className="r num">{fmt.inr(l.cost)}</td>
                   </tr>
                 ))}
-              </tbody><tfoot><tr><td colSpan={4}>{lines.length === c.lines.length ? 'Chassis common parts total' : 'Filtered subtotal'}</td><td className="r num">{fmt.inr(lines.reduce((a, b) => a + b.cost, 0))}</td></tr></tfoot></table>
+              </tbody><tfoot><tr><td colSpan={4}>{lines.length === c.lines.length ? 'Chassis material' : 'Filtered subtotal'}</td><td className="r num">{fmt.inr(lines.reduce((a, b) => a + b.cost, 0))}</td></tr></tfoot></table>
+              {c.self.borrowed.length ? <p className="small sub" style={{ marginBottom: 0 }}>Blank or TBD on the spec, so taken from the base model: {c.self.borrowed.map(specLabel).join(', ')}.</p> : null}
             </div>
           </div>
-
-          <div className="panel"><div className="panel-h"><h3>Exclusive parts for {m.brand}</h3><span className="chip">{w.excl.length} items</span></div>
-            <div className="panel-b" style={{ overflowX: 'auto' }}>
-              <p className="small sub" style={{ marginTop: 0 }}>Parts that differ from the common chassis. Add or remove items; bought-out prices can be edited for this quote.</p>
-              <table className="tbl"><thead><tr><th>Part</th><th>Type</th><th className="r">Price</th><th className="r">Effect</th><th></th></tr></thead><tbody>
-                {c.exLines.map((e) => (
-                  <tr key={e.k}>
-                    <td><b>{e.name}</b></td>
-                    <td className="small">{e.type === 'mat' ? <Swatch color={matColor(e.m!)}>{fmt.n(e.kg, 2)} kg {MAT_NAME[e.m as MatCode].toLowerCase()}</Swatch> : 'Bought-out'}</td>
-                    <td className="r">{e.type === 'bo'
-                      ? <PriceCell key={e.k + ':' + Math.round(Math.abs(e.cost))} k={e.k} name={e.name} value={Math.round(Math.abs(e.cost))} onCommit={setExPrice} />
-                      : <span className="small muted">From rates</span>}</td>
-                    <td className={'r num ' + (e.sign < 0 ? 'diff-dn' : '')}>{e.sign < 0 ? '− ' : '+ '}{fmt.inr(Math.abs(e.cost))}</td>
-                    <td className="r"><button className="btn sm ghost" aria-label={'Remove ' + e.name} onClick={() => { upd({ excl: w.excl.filter((k) => k !== e.k) }); toast('Removed ' + EXCLUSIVES[e.k].name.toLowerCase()); }}>Remove</button></td>
-                  </tr>
-                ))}
-              </tbody><tfoot><tr><td colSpan={3}>Exclusive parts net</td><td className="r num">{fmt.inr(c.exclusive)}</td><td></td></tr></tfoot></table>
-              {catalogue.length ? (
-                <div className="row-x" style={{ marginTop: 10 }}>
-                  <select className="sel" id="exAdd" aria-label="Exclusive part to add" style={{ maxWidth: 360 }} value={addSel} onChange={(e) => setAddKey(e.target.value as ExclusiveKey)}>
-                    {catalogue.map((k) => <option key={k} value={k}>{EXCLUSIVES[k].name}</option>)}
-                  </select>
-                  <button className="btn" onClick={() => { if (!addSel) return; upd({ excl: [...w.excl, addSel] }); toast('Added ' + EXCLUSIVES[addSel].name.toLowerCase()); }}>Add exclusive part</button>
-                </div>
-              ) : null}
-            </div></div>
 
           <div className="panel"><div className="panel-h"><h3>Overheads, contingency and margin</h3></div><div className="panel-b" style={{ overflowX: 'auto' }}>
             <table className="tbl"><tbody>
@@ -219,6 +300,16 @@ function Bench({ x }: { x: Request }) {
         </div>
 
         <div className="grid" style={{ alignContent: 'start' }}>
+          <div className="panel"><div className="panel-h"><h3>Coil copper from the spec</h3></div><div className="panel-b" style={{ overflowX: 'auto' }}>
+            <table className="tbl"><thead><tr><th>Coil / pipe</th><th className="r">Geometry</th><th className="r">kg</th></tr></thead><tbody>
+              {([['Evaporator', cu.evap], ['Condenser', cu.cond]] as const).map(([l, q]) => (
+                <tr key={l}><td>{l}</td><td className="r small sub">{q.hp} HP × 2 × {fmt.n(q.lenMm)} mm, Ø{q.od} × {q.wall} wall ({fmt.n(q.kgPerM, 3)} kg/m)</td><td className="r num">{fmt.n(q.kg, 2)}</td></tr>
+              ))}
+              <tr><td>Liquid + gas pipes</td><td className="r small sub">Ø{cu.liquid.od} and Ø{cu.gas.od}</td><td className="r num">{fmt.n(cu.liquid.kg + cu.gas.kg, 2)}</td></tr>
+            </tbody></table>
+            <p className="small muted" style={{ marginBottom: 0 }}>{COIL_NOTE}</p>
+          </div></div>
+
           <div className="panel"><div className="panel-h"><h3>Rates used</h3><Link to="/commodities" className="small">Commodity master</Link></div><div className="panel-b"><table className="tbl"><tbody>
             {(['CU', 'AL', 'ST', 'PL', 'RF', 'CP'] as MatCode[]).map((k) => { const cm = COMMODITIES.find((q) => q.code === k)!; return (
               <tr key={k}><td><Swatch color={COLORS[k]}>{cm.name}</Swatch><div className="small muted">{fmtIdx(snap[k])} {cm.unit}</div></td>
@@ -252,41 +343,66 @@ function Bench({ x }: { x: Request }) {
 
       {drawer ? (
         <SaveDrawer onClose={() => { if (!saving) setDrawer(false); }} saving={saving} onSave={saveVersion}
-          total={c.total} basisLabel={basisLabel} modelName={m.name} reqId={x.id} cu={snap.CU} fx={snap.FX} exclCount={w.excl.length} aicm={mode === 'aicm'} />
+          total={c.total} basisLabel={basisLabel} modelName={m.name} reqId={x.id} cu={snap.CU} fx={snap.FX}
+          scope={`${base ? 'Base ' + base.code : 'No base'}, ${c.changeRows.length} change points, ${c.partRows.length} new parts, ${c.featureRows.length} features`} aicm={mode === 'aicm'}
+          gaps={[
+            ...c.changeRows.filter((r) => !r.priced).map((r) => 'Change point "' + (r.label || 'unnamed') + '" has no cost'),
+            ...c.partRows.filter((r) => r.source === 'missing').map((r) => 'New part "' + (r.desc || r.pc) + '" has no price'),
+            ...estimated.map((l) => l.name + ': part code missing, estimated'),
+            ...c.self.missing.map((k) => specLabel(k) + ': no usable value, priced as zero'),
+          ]} />
       ) : null}
     </>
   );
 }
 
-/* Editable bought-out price: commits on blur or Enter, like the POC's change event. */
-function PriceCell({ k, name, value, onCommit }: { k: ExclusiveKey; name: string; value: number; onCommit(k: ExclusiveKey, raw: string): boolean }) {
-  const [v, setV] = useState(String(value));
-  const commit = () => {
-    if (v === String(value)) return;
-    if (!onCommit(k, v)) {
-      const e = EXCLUSIVES[k];
-      setV(String(Math.round(e.type === 'bo' ? e.price : value)));
-    }
+/* Editable money cell: commits on blur or Enter (empty clears); Esc cancels. A rejected value stays in the box with an inline error. */
+function MoneyCell({ id, label, value, placeholder, autoFocus, onCommit, onCancel }: {
+  id: string; label: string; value: number | null; placeholder?: string; autoFocus?: boolean;
+  onCommit(raw: string): Promise<string | null>; onCancel?(): void;
+}) {
+  const init = value == null ? '' : String(value);
+  const [v, setV] = useState(init);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const commit = async () => {
+    if (v.trim() === init.trim()) { onCancel?.(); return; }
+    setBusy(true);
+    const e = await onCommit(v);
+    setBusy(false);
+    setErr(e);
   };
   return (
-    <input className="cell num" data-ex={k} value={v} inputMode="decimal" aria-label={'Price for ' + name}
-      onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+    <span className="money-cell">
+      <input id={id} className="cell num" value={v} inputMode="decimal" aria-label={label} placeholder={placeholder ?? '₹ to enter'} autoFocus={autoFocus}
+        aria-invalid={err ? true : undefined} aria-describedby={err ? id + '-err' : undefined} aria-busy={busy} readOnly={busy}
+        onChange={(e) => { setV(e.target.value); setErr(null); }} onBlur={() => void commit()}
+        onKeyDown={(e) => { if (e.key === 'Enter') void commit(); if (e.key === 'Escape') { setV(init); setErr(null); onCancel?.(); } }} />
+      {err ? <span id={id + '-err'} className="small warn-t" role="alert">{err}</span> : null}
+    </span>
   );
 }
 
-function SaveDrawer(p: { onClose(): void; onSave(note: string): void; saving: boolean; total: number; basisLabel: string; modelName: string; reqId: string; cu: number; fx: number; exclCount: number; aicm: boolean }) {
+function SaveDrawer(p: { onClose(): void; onSave(note: string): void; saving: boolean; total: number; basisLabel: string; modelName: string; reqId: string; cu: number; fx: number; scope: string; aicm: boolean; gaps: string[] }) {
+  const [ack, setAck] = useState(false);
   const [note, setNote] = useState('Q4 quote. ' + (p.aicm ? 'Rates from AICM Q3 average.' : 'Manual rates.'));
   return (
     <Drawer title="Save costing version" onClose={p.onClose}
-      footer={<div className="row-x"><span className="spacer"></span><button className="btn" onClick={p.onClose}>Cancel</button><button className="btn primary" disabled={p.saving} onClick={() => p.onSave(note)}>{busyLabel(p.saving, 'Save version', 'Saving')}</button></div>}>
+      footer={<div className="row-x"><span className="spacer"></span><button className="btn" onClick={p.onClose}>Cancel</button><button className="btn primary" disabled={p.saving || (p.gaps.length > 0 && !ack)} onClick={() => p.onSave(note)}>{busyLabel(p.saving, p.gaps.length ? 'Save with ' + p.gaps.length + ' gap' + (p.gaps.length > 1 ? 's' : '') : 'Save version', 'Saving')}</button></div>}>
       <div className="kpi panel"><div className="l">Quote price per set</div><div className="v num">{fmt.inr(p.total)}</div><div className="f">{p.basisLabel}</div></div>
-      <div className="note">Saving freezes the rates, exclusive parts and prices used, so this exact number can be reproduced years later.</div>
+      {p.gaps.length ? (
+        <div className="note warn-note" role="status"><b>This quote has {p.gaps.length} gap{p.gaps.length > 1 ? 's' : ''}:</b>
+          <ul style={{ margin: '6px 0', paddingLeft: 18 }}>{p.gaps.map((g) => <li key={g}>{g}</li>)}</ul>
+          <label className="row-x small"><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} /> I understand these count as ₹0 or estimates in this version</label>
+        </div>
+      ) : null}
+      <div className="note">Saving freezes the rates, spec, change-point costs, part prices and feature adders used, so this exact number can be reproduced years later.</div>
       <table className="tbl"><tbody>
         <tr><td className="muted">Model</td><td>{p.modelName}</td></tr>
         <tr><td className="muted">Request</td><td>{p.reqId}</td></tr>
         <tr><td className="muted">Copper basis</td><td className="num">{fmt.n(p.cu, 2)} USD/MT</td></tr>
         <tr><td className="muted">FX</td><td className="num">{fmt.n(p.fx, 2)}</td></tr>
-        <tr><td className="muted">Exclusive parts</td><td>{p.exclCount} items</td></tr>
+        <tr><td className="muted">Scope</td><td>{p.scope}</td></tr>
       </tbody></table>
       <div className="field"><label htmlFor="verNote">Note for this version</label><textarea className="inp" id="verNote" rows={3} value={note} onChange={(e) => setNote(e.target.value)} /></div>
     </Drawer>

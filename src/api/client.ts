@@ -1,8 +1,8 @@
 /* The only door to data. Screens talk to an ApiClient; mock and HTTP implementations share this contract.
    Identity comes from the token returned by login(), never from arguments, so the HTTP client can drop in. */
 import type {
-  AuditEvent, Chassis, ExclusiveKey, Model, Person, Priority, RateMode, RateSnapshot, Request, Scenario,
-  SimPct, Version, VersionSource,
+  ApprovedPart, AuditEvent, ChangePoint, Chassis, FeaturePrices, LppMap, Milestone, Model, NewPart, Person, PicSlot,
+  Priority, QuoteInput, RateMode, RateSnapshot, Request, Scenario, SimPct, Spec, TbdMeta, Version, VersionSource, PriceMode,
 } from '../domain/types';
 
 export class ApiError extends Error {
@@ -15,9 +15,20 @@ export class ApiError extends Error {
 export interface LoginResult { user: Person; token: string }
 export interface NewRequestInput { model: string; via: string; due: string; priority: Priority; note: string }
 export interface CommodityState { mode: RateMode; manual: RateSnapshot; manualFile: string | null; lastSync: string }
+/** Spec edits by R&D. Every part is optional; lists replace the request's lists (costs and prices are kept by row id). */
+export interface SpecPatch {
+  fields?: Record<string, string>;
+  changes?: ChangePoint[];
+  parts?: NewPart[];
+  tbd?: Record<string, TbdMeta | null>;
+}
+export interface CostEntries { cpCost?: Record<string, number | null>; partPrice?: Record<string, number | null> }
 export interface SaveVersionInput {
+  input: QuoteInput;
   snap: RateSnapshot;
-  excl: ExclusiveKey[];
+  lpp: LppMap;
+  features: FeaturePrices;
+  priceMode: PriceMode;
   total: number;
   material: number;
   source: VersionSource;
@@ -25,26 +36,39 @@ export interface SaveVersionInput {
   note: string;
 }
 export interface NewScenarioInput { name: string; pct: SimPct; models: string[] }
+export interface ModelMaster { models: Model[]; timelines: Record<string, Milestone[]> }
 
 export interface ApiClient {
   /** POST /api/auth/login */
   login(userId: string): Promise<LoginResult>;
-  /** GET /api/requests */
+  /** GET /api/requests — internal rows, change-point costs and part prices only for Costing */
   requests(): Promise<Request[]>;
   /** POST /api/requests */
   createRequest(data: NewRequestInput): Promise<Request>;
   /** PATCH /api/requests/:id/allocate (lead only) */
   allocate(id: string, assignee: string): Promise<Request>;
   /** PUT /api/requests/:id/spec (assigned R&D only; writes the spec log) */
-  saveSpec(id: string, changes: Record<string, string>): Promise<Request>;
+  saveSpec(id: string, patch: SpecPatch): Promise<Request>;
+  /** PUT /api/requests/:id/spec/internal (Costing only; the internal costing summary rows) */
+  saveInternal(id: string, fields: Record<string, string>): Promise<Request>;
+  /** PUT /api/costing/:id/entries — Costing's cost for manual change points and price for new parts (null clears) */
+  saveCostEntries(id: string, e: CostEntries): Promise<Request>;
+  /** PUT /api/requests/:id/pictures/:slot (assigned R&D only; image as a data URL, or null to remove) */
+  uploadPicture(id: string, slot: PicSlot, dataUrl: string | null): Promise<Request>;
   /** POST /api/requests/:id/submit */
   submitSpec(id: string): Promise<Request>;
-  /** POST /api/requests/:id/approve | /return (lead only; return requires a note) */
+  /** POST /api/requests/:id/approve | /return (lead only; return needs a note; approve needs a complete spec) */
   decide(id: string, ok: boolean, note: string): Promise<Request>;
   /** POST /api/costing/:id/start (APPROVED → COSTING) */
   startCosting(id: string, source: VersionSource): Promise<Request>;
   /** GET /api/chassis/:code */
   chassis(code: string): Promise<Chassis>;
+  /** GET /api/models — model master (Schedule tab) and development timelines */
+  models(): Promise<ModelMaster>;
+  /** PUT /api/models/:id/timeline (lead, R&D) */
+  saveTimeline(modelId: string, ms: Milestone[]): Promise<Milestone[]>;
+  /** GET /api/parts — approved-parts master (no prices) */
+  parts(): Promise<ApprovedPart[]>;
   /** GET /api/commodities?source=aicm|manual */
   commodities(mode: RateMode): Promise<CommodityState>;
   /** POST /api/integrations/aicm/sync */
@@ -53,15 +77,19 @@ export interface ApiClient {
   saveManual(values: Partial<RateSnapshot>): Promise<RateSnapshot>;
   /** POST /api/commodities/manual/upload */
   uploadManual(fileName: string): Promise<RateSnapshot>;
-  /** POST /api/costing/:reqId/versions (freezes snapshot, exclusives, total) */
+  /** GET /api/costing/feature-prices */
+  featurePrices(): Promise<FeaturePrices>;
+  /** PUT /api/costing/feature-prices (Costing only) */
+  saveFeaturePrices(p: Partial<FeaturePrices>): Promise<FeaturePrices>;
+  /** POST /api/costing/:reqId/versions (freezes the spec, change points, parts, rates and prices) */
   saveVersion(reqId: string, payload: SaveVersionInput): Promise<Version>;
-  /** GET /api/costing/versions — extension: the POC read versions straight from its DB */
+  /** GET /api/costing/versions */
   versions(): Promise<Version[]>;
   /** GET /api/sap/bom/:modelCode */
   sapBom(modelCode: string): Promise<Model>;
-  /** GET /api/sap/lpp?material= */
-  sapLpp(material: string): Promise<boolean>;
-  /** GET /api/simulations — extension: the POC read scenarios straight from its DB */
+  /** GET /api/sap/lpp?material=a,b,c — latest purchase prices for part codes (unknown codes are left out) */
+  sapLpp(materials: string[]): Promise<LppMap>;
+  /** GET /api/simulations */
   scenarios(): Promise<Scenario[]>;
   /** POST /api/simulations */
   saveScenario(sc: NewScenarioInput): Promise<Scenario>;
@@ -72,3 +100,5 @@ export interface ApiClient {
   /** POST /api/admin/reset-demo — demo-only: restore the seed data */
   resetDemo(): Promise<void>;
 }
+
+export type { Spec };

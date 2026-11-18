@@ -3,7 +3,23 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { BrandDot, person, Swatch } from '../../components/ui';
 import { splitChange } from '../../domain/engine';
 import { fmt, fmtIdx } from '../../domain/format';
-import { COLORS, EXCLUSIVES, MODELS, SIM_KEYS } from '../../domain/seed';
+import { COLORS, MODELS, SIM_KEYS } from '../../domain/seed';
+import { FEATURES, featureKey } from '../../domain/seed';
+import type { Version as V } from '../../domain/types';
+
+/** What changed in scope between two versions: features switched, new parts and manual change points added or dropped. */
+function scopeDiff(a: V, b: V): { label: string; up: boolean }[] {
+  const out: { label: string; up: boolean }[] = [];
+  const on = (v: V, k: (typeof FEATURES)[number]['k']) => /^yes/i.test(v.input.spec[featureKey(k)] || '');
+  FEATURES.forEach((f) => { if (on(a, f.k) !== on(b, f.k)) out.push({ label: (on(b, f.k) ? 'Added feature: ' : 'Removed feature: ') + f.label, up: on(b, f.k) }); });
+  const pk = (p: V['input']['parts'][number]) => p.pc || p.desc;
+  b.input.parts.filter((p) => !a.input.parts.some((q) => pk(q) === pk(p))).forEach((p) => out.push({ label: 'Added part: ' + (p.desc || p.pc), up: true }));
+  a.input.parts.filter((p) => !b.input.parts.some((q) => pk(q) === pk(p))).forEach((p) => out.push({ label: 'Removed part: ' + (p.desc || p.pc), up: false }));
+  b.input.changes.filter((c) => !a.input.changes.some((q) => q.label === c.label)).forEach((c) => out.push({ label: 'Added change point: ' + c.label, up: (c.cost ?? 0) >= 0 }));
+  a.input.changes.filter((c) => !b.input.changes.some((q) => q.label === c.label)).forEach((c) => out.push({ label: 'Removed change point: ' + c.label, up: (c.cost ?? 0) < 0 }));
+  if (a.input.spec.baseModel !== b.input.spec.baseModel) out.push({ label: 'Base model changed', up: true });
+  return out;
+}
 import type { CommodityCode, Version } from '../../domain/types';
 import { useSession } from '../../state/session';
 import { useUiState } from '../../state/uiMemory';
@@ -38,9 +54,9 @@ export function History() {
   let detail: JSX.Element;
   if (sel.length === 2) {
     const [a, b] = sel.slice().sort((x, y) => x.on.localeCompare(y.on));
-    const m = model(b.model), same = a.model === b.model;
-    const split = same ? splitChange(m, a, b) : null;
-    const added = b.excl.filter((k) => !a.excl.includes(k)), removed = a.excl.filter((k) => !b.excl.includes(k));
+    const same = a.model === b.model;
+    const split = same ? splitChange(a, b) : null;
+    const scope = same ? scopeDiff(a, b) : [];
     detail = (
       <div className="panel"><div className="panel-h"><h3>Compare v{a.v} ({a.quarter}) with v{b.v} ({b.quarter})</h3></div><div className="panel-b">
         {!same ? <div className="note">These versions are for different models. Totals and rates are compared; the change is not split into causes.</div> : null}
@@ -52,7 +68,7 @@ export function History() {
         {split ? (
           <div className="formula">
             <div className="row-x"><span>Commodity rates moved</span><span className="spacer"></span><b className={'num ' + (split.rate > 0 ? 'diff-up' : 'diff-dn')}>{split.rate >= 0 ? '+' : '−'}{fmt.inr(Math.abs(split.rate))}</b></div>
-            <div className="row-x"><span>Scope changed (exclusive parts)</span><span className="spacer"></span><b className={'num ' + (split.scope > 0 ? 'diff-up' : split.scope < 0 ? 'diff-dn' : '')}>{split.scope >= 0 ? '+' : '−'}{fmt.inr(Math.abs(split.scope))}</b></div>
+            <div className="row-x"><span>Scope changed (features, parts, change points)</span><span className="spacer"></span><b className={'num ' + (split.scope > 0 ? 'diff-up' : split.scope < 0 ? 'diff-dn' : '')}>{split.scope >= 0 ? '+' : '−'}{fmt.inr(Math.abs(split.scope))}</b></div>
           </div>
         ) : null}
         <div style={{ overflowX: 'auto' }}><table className="tbl" style={{ marginTop: 12 }}><thead><tr><th>Rate</th><th className="r">v{a.v}</th><th className="r">v{b.v}</th><th className="r">Change</th></tr></thead><tbody>
@@ -60,10 +76,9 @@ export function History() {
             <tr key={k}><td><Swatch color={tone(k)}>{l}</Swatch></td><td className="r num">{fmtIdx(a.snap[k])}</td><td className="r num">{fmtIdx(b.snap[k])}</td>
               <td className={'r num ' + (d > 0.0005 ? 'diff-up' : d < -0.0005 ? 'diff-dn' : '')}>{fmt.pct(d)}</td></tr>); })}
         </tbody></table></div>
-        {added.length || removed.length ? (
-          <div className="row-x" style={{ marginTop: 10 }}>
-            {added.map((k) => <span key={'a' + k} className={'chip ' + (EXCLUSIVES[k].sign > 0 ? 'up' : 'down')}>Added: {EXCLUSIVES[k].name}</span>)}
-            {removed.map((k) => <span key={'r' + k} className={'chip ' + (EXCLUSIVES[k].sign > 0 ? 'down' : 'up')}>Removed: {EXCLUSIVES[k].name}</span>)}
+        {scope.length ? (
+          <div className="row-x" style={{ marginTop: 10, flexWrap: 'wrap' }}>
+            {scope.map((d) => <span key={d.label} className={'chip ' + (d.up ? 'up' : 'down')}>{d.label}</span>)}
           </div>
         ) : null}
       </div></div>

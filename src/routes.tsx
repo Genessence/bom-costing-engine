@@ -18,6 +18,7 @@ import { History } from './features/history/History';
 import { CustomerSheet } from './features/customer/CustomerSheet';
 import { Library } from './features/library/Library';
 import { Admin } from './features/admin/Admin';
+import { ModelMaster } from './features/models/ModelMaster';
 
 /** Locked modules render the "restricted" page instead of the screen (and make no API calls). */
 function Guard({ mod, children }: { mod: ModuleId; children: ReactNode }) {
@@ -33,6 +34,8 @@ export function AppRoutes() {
       <Route path="/requests/:id" element={<Guard mod="requests"><RequestDetail /></Guard>} />
       <Route path="/spec" element={<Guard mod="spec"><SpecList /></Guard>} />
       <Route path="/spec/:id" element={<Guard mod="spec"><SpecSheet /></Guard>} />
+      <Route path="/models" element={<Guard mod="models"><ModelMaster /></Guard>} />
+      <Route path="/models/:id" element={<Guard mod="models"><ModelMaster /></Guard>} />
       <Route path="/costing" element={<Guard mod="costing"><CostingList /></Guard>} />
       <Route path="/costing/:id" element={<Guard mod="costing"><Workbench /></Guard>} />
       <Route path="/commodities" element={<Guard mod="commodities"><Commodities /></Guard>} />

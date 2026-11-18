@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api } from '../../api';
 import { Donut } from '../../components/charts/Donut';
 import { Swatch } from '../../components/ui';
-import { compute } from '../../domain/engine';
+import { COIL_NOTE, quoteModel, SLOT_KEY, specFor } from '../../domain/engine';
 import { fmt } from '../../domain/format';
 import { COLORS, MAT_NAME, matColor, MODELS } from '../../domain/seed';
 import type { MatCode, WeightCode } from '../../domain/types';
@@ -16,7 +16,7 @@ const WEIGHT_KEYS: WeightCode[] = ['CU', 'AL', 'ST', 'PL', 'RF'];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function Bom() {
-  const { snap } = useSession();
+  const { ctx } = useSession();
   const toast = useToast();
   const [b, setB] = useUiState<BomState>('bom', () => ({ code: MODELS[0].code, state: 'idle', step: 0 }));
   const [input, setInput] = useState(b.code);
@@ -30,7 +30,7 @@ export function Bom() {
       for (let i = 0; i < 5; i++) {
         setB({ code, state: 'loading', step: i });
         if (i === 1) await api.sapBom(code);
-        else if (i === 3) await api.sapLpp(code);
+        else if (i === 3) { const sp = specFor(m); await api.sapLpp([...Object.values(SLOT_KEY).map((k) => sp[k]).filter(Boolean), ...m.parts.map((p) => p.pc)]); }
         else await sleep(380);
       }
       setB({ code, state: 'done', step: 5 });
@@ -53,14 +53,14 @@ export function Bom() {
         </ul></div></div>
     );
   } else {
-    const cL = compute(m, snap, { priceMode: 'lpp' }), cA = compute(m, snap, { priceMode: 'avg' }), w = cL.weights;
+    const cL = quoteModel(m, ctx, { priceMode: 'lpp' }), cA = quoteModel(m, ctx, { priceMode: 'avg' }), w = cL.weights;
     const bo = cL.lines.filter((l) => l.type === 'bo');
     const totalW = WEIGHT_KEYS.reduce((a, k) => a + w[k], 0);
     body = (
       <>
         <div className="grid g4" style={{ marginBottom: 16 }}>
-          <div className="panel kpi"><div className="l">BOM lines</div><div className="v num">{cL.lines.length + cL.exLines.length}</div><div className="f">{cL.lines.length} chassis, {cL.exLines.length} exclusive</div></div>
-          <div className="panel kpi"><div className="l">Copper in this model</div><div className="v num">{fmt.n(w.CU, 2)} kg</div><div className="f">Across coil, stubs and tubing</div></div>
+          <div className="panel kpi"><div className="l">BOM lines</div><div className="v num">{cL.lines.length + cL.partRows.length}</div><div className="f">{cL.lines.length} chassis, {cL.partRows.length} new parts</div></div>
+          <div className="panel kpi"><div className="l">Copper in this model</div><div className="v num">{fmt.n(w.CU, 2)} kg</div><div className="f">Calculated from coil hairpins, length and wall</div></div>
           <div className="panel kpi"><div className="l">Material at SAP average</div><div className="v num">{fmt.inr(cA.material)}</div><div className="f">What the BOM shows</div></div>
           <div className="panel kpi"><div className="l">Material at LPP</div><div className="v num">{fmt.inr(cL.material)}</div><div className={'f ' + (cL.material > cA.material ? 'diff-up' : 'diff-dn')}>{cL.material > cA.material ? '+' : '−'}{fmt.inr(Math.abs(cL.material - cA.material))} vs average</div></div>
         </div>
@@ -72,7 +72,7 @@ export function Bom() {
                   <td><b>{l.name}</b><div className="small muted">{l.pc}</div></td>
                   <td><span className="chip">{l.unit}</span></td>
                   <td><Swatch color={l.type === 'bo' ? '#9AA8A1' : matColor(l.type === 'cp' ? 'CP' : l.m!)}>{l.type === 'bo' ? 'Bought-out' : MAT_NAME[l.type === 'cp' ? 'CP' : (l.m as MatCode)]}</Swatch></td>
-                  <td className="r num">{l.type === 'mat' ? fmt.n(l.kg, 2) + ' kg' : '1 no'}</td>
+                  <td className="r num">{l.type === 'mat' ? fmt.n(l.kg, 2) + ' kg' : '1 no'}{l.estimated ? <div className="small warn-t">Part code missing</div> : l.partCode ? <div className="small muted">{l.partCode}</div> : null}</td>
                   <td className="r num">{l.type === 'bo' ? fmt.inr(l.avg) : <span className="muted small">Rate linked</span>}</td>
                   <td className="r num">{l.type === 'bo' ? fmt.inr(l.lpp) : <span className="muted small">Rate linked</span>}</td>
                   <td className={'r num ' + (gap > 0 ? 'diff-up' : gap < 0 ? 'diff-dn' : '')}>{l.type === 'bo' ? (gap >= 0 ? '+' : '−') + fmt.inr(Math.abs(gap)) : ''}</td>
@@ -84,7 +84,7 @@ export function Bom() {
                 <Donut parts={WEIGHT_KEYS.map((k) => ({ label: MAT_NAME[k], value: w[k], color: COLORS[k] }))} size={160} unit="kg" center={fmt.n(totalW, 1) + ' kg'} centerSub="per set" label="Material roll-up" />
                 <div style={{ flex: 1, minWidth: 130 }}>{WEIGHT_KEYS.map((k) => <div key={k} className="row-x small" style={{ padding: '3px 0' }}><Swatch color={COLORS[k]}>{MAT_NAME[k]}</Swatch><span className="spacer"></span><b className="num">{fmt.n(w[k], 2)} kg</b></div>)}</div>
               </div></div>
-            <div className="panel"><div className="panel-h"><h3>Why LPP, not the BOM price</h3></div><div className="panel-b small sub">SAP values the BOM at a moving average: a compressor bought at ₹3,000 last year and ₹5,000 now shows somewhere in between. Quotes for next quarter need today's price, so each part code is looked up in the LPP report. {bo.filter((l) => l.lpp > l.avg).length} of {bo.length} bought-outs are dearer at LPP.</div></div>
+            <div className="panel"><div className="panel-h"><h3>Why LPP, not the BOM price</h3></div><div className="panel-b small sub">SAP values the BOM at a moving average: a compressor bought at ₹3,000 last year and ₹5,000 now shows somewhere in between. Quotes for next quarter need today's price, so each part code is looked up in the LPP report. {bo.filter((l) => l.lpp > l.avg).length} of {bo.length} bought-outs are dearer at LPP.<p className="small muted" style={{ marginBottom: 0 }}>Coil copper: {COIL_NOTE}</p></div></div>
           </div>
         </div>
       </>

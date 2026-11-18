@@ -1,10 +1,12 @@
 /* Session (user, rate-source mode) + a client-side cache of what the API returned.
    All data enters through `api`; screens never touch the mock DB. */
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, type CommodityState } from '../api';
 import { snapshotFrom } from '../domain/engine';
-import { COMMODITIES, QUARTER_BASIS } from '../domain/seed';
-import type { AuditEvent, Person, RateMode, RateSnapshot, Request, Scenario, Version } from '../domain/types';
+import { COMMODITIES, FEATURE_PRICES, MODELS, QUARTER_BASIS } from '../domain/seed';
+import type {
+  ApprovedPart, AuditEvent, FeaturePrices, LppMap, Person, QuoteCtx, RateMode, RateSnapshot, Request, Scenario, Version,
+} from '../domain/types';
 
 export interface Data {
   requests: Request[];
@@ -12,8 +14,14 @@ export interface Data {
   scenarios: Scenario[];
   audit: AuditEvent[];
   com: CommodityState | null;
+  /** Approved-parts master (no prices). */
+  parts: ApprovedPart[];
+  /** SAP LPP for every part code in use. Costing only. */
+  lpp: LppMap;
+  /** Feature adder prices. Costing only. */
+  features: FeaturePrices | null;
 }
-const EMPTY: Data = { requests: [], versions: [], scenarios: [], audit: [], com: null };
+const EMPTY: Data = { requests: [], versions: [], scenarios: [], audit: [], com: null, parts: [], lpp: {}, features: null };
 export const SEED_MANUAL = Object.fromEntries(COMMODITIES.map((c) => [c.code, c.q3])) as RateSnapshot;
 
 interface Session {
@@ -24,6 +32,8 @@ interface Session {
   snap: RateSnapshot;
   manual: RateSnapshot;
   basisLabel: string;
+  /** What the engine needs to price anything right now. */
+  ctx: QuoteCtx;
   setMode(m: RateMode): void;
   login(uid: string): Promise<Person>;
   signOut(): void;
@@ -32,46 +42,54 @@ interface Session {
 }
 const Ctx = createContext<Session | null>(null);
 
+/** Every part code the costing screens may price: approved parts, model new parts and request new parts. */
+function codesInUse(parts: ApprovedPart[], requests: Request[]): string[] {
+  const s = new Set<string>(parts.map((p) => p.pc));
+  MODELS.forEach((m) => m.parts.forEach((p) => p.pc && s.add(p.pc)));
+  requests.forEach((r) => r.parts.forEach((p) => p.pc && s.add(p.pc)));
+  return [...s].slice(0, 200);
+}
+
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<Person | null>(null);
   const [mode, setMode] = useState<RateMode>('aicm');
   const [data, setData] = useState<Data>(EMPTY);
+  const dataRef = useRef(data);
+  dataRef.current = data;
 
   const patch = useCallback((p: Partial<Data>) => setData((d) => ({ ...d, ...p })), []);
 
+  const fetchKey = useCallback(async (k: keyof Data, m: RateMode, cur: Data): Promise<Partial<Data>> => {
+    switch (k) {
+      case 'requests': return { requests: await api.requests() };
+      case 'versions': return { versions: await api.versions() };
+      case 'scenarios': return { scenarios: await api.scenarios() };
+      case 'audit': return { audit: await api.audit() };
+      case 'com': return { com: await api.commodities(m) };
+      case 'parts': return { parts: await api.parts() };
+      case 'features': return { features: await api.featurePrices() };
+      case 'lpp': return { lpp: await api.sapLpp(codesInUse(cur.parts, cur.requests)) };
+    }
+  }, []);
+
   const refresh = useCallback(async (...keys: (keyof Data)[]) => {
-    const jobs = keys.map(async (k): Promise<Partial<Data>> => {
-      switch (k) {
-        case 'requests': return { requests: await api.requests() };
-        case 'versions': return { versions: await api.versions() };
-        case 'scenarios': return { scenarios: await api.scenarios() };
-        case 'audit': return { audit: await api.audit() };
-        case 'com': return { com: await api.commodities(mode) };
-      }
-    });
-    const parts = await Promise.all(jobs);
+    const parts = await Promise.all(keys.map((k) => fetchKey(k, mode, dataRef.current)));
     setData((d) => Object.assign({ ...d }, ...parts));
-  }, [mode]);
+  }, [mode, fetchKey]);
 
   const login = useCallback(async (uid: string) => {
     const r = await api.login(uid);
-    const keys: (keyof Data)[] = ['requests', 'versions', 'audit'];
-    if (r.user.role === 'costing') keys.push('com', 'scenarios');
-    const parts = await Promise.all(keys.map(async (k) => {
-      switch (k) {
-        case 'requests': return { requests: await api.requests() };
-        case 'versions': return { versions: await api.versions() };
-        case 'scenarios': return { scenarios: await api.scenarios() };
-        case 'audit': return { audit: await api.audit() };
-        default: return { com: await api.commodities('aicm') };
-      }
-    }));
-    setData(Object.assign({ ...EMPTY }, ...parts));
+    const costing = r.user.role === 'costing';
+    const first: (keyof Data)[] = ['requests', 'audit', 'parts'];
+    if (costing) first.push('versions', 'com', 'scenarios', 'features');
+    const loaded = Object.assign({ ...EMPTY }, ...(await Promise.all(first.map((k) => fetchKey(k, 'aicm', EMPTY))))) as Data;
+    if (costing) Object.assign(loaded, await fetchKey('lpp', 'aicm', loaded));
+    setData(loaded);
     setUser(r.user);
     return r.user;
-  }, []);
+  }, [fetchKey]);
 
-  // UI memory (workbench draft, sliders…) survives a user switch, as in the POC.
+  // UI memory (workbench draft, sliders…) survives a user switch.
   const signOut = useCallback(() => { setUser(null); }, []);
 
   const value = useMemo<Session>(() => {
@@ -79,7 +97,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const basisLabel = mode === 'aicm'
       ? 'AICM, ' + QUARTER_BASIS.label
       : 'Manual rates' + (data.com?.manualFile ? ' from ' + data.com.manualFile : '');
-    return { user, mode, data, manual, snap: snapshotFrom(mode, manual), basisLabel, setMode, login, signOut, refresh, patch };
+    const snap = snapshotFrom(mode, manual);
+    const ctx: QuoteCtx = { snap, lpp: data.lpp, features: data.features ?? FEATURE_PRICES };
+    return { user, mode, data, manual, snap, basisLabel, ctx, setMode, login, signOut, refresh, patch };
   }, [user, mode, data, login, signOut, refresh, patch]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
