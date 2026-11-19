@@ -3,3 +3,6 @@ dist
 *.tsbuildinfo
 .DS_Store
 .env.local
+
+# Amber customer files: never commit (the repo is public)
+docs/amber/

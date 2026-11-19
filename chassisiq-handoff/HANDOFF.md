@@ -162,7 +162,7 @@ Write unit tests for these.
 
 ## Amber template
 
-Source: `docs/amber/Sample_spec_sheet.xlsx` (Amber's "SAC INV Specs" and "Schedule" tabs). Labels are in column B (group) and D (sub-label), values in E. `src/domain/amberXlsx.ts` maps rows ⇄ spec keys; `src/lib/xlsxIo.ts` reads and writes files with SheetJS (loaded on demand).
+Source: `docs/amber/Sample_spec_sheet.xlsx` (not in git: it is Amber's customer file and the repo is public; get it from the team and drop it at that path, and the import tests run automatically, otherwise they are skipped). Amber's "SAC INV Specs" and "Schedule" tabs). Labels are in column B (group) and D (sub-label), values in E. `src/domain/amberXlsx.ts` maps rows ⇄ spec keys; `src/lib/xlsxIo.ts` reads and writes files with SheetJS (loaded on demand).
 
 - Chassis codes: IDU i2 (970 mm), i3 (860 mm), i4 (1100 mm); ODU A20, A20-A, A22+Ext, A24, A28. Ratings use K naming (12K, 18K, 22K, 24K).
 - Approved parts: Megmeet controllers, GMCC compressors, Welling fan motors (plus demo EEV, reverse and service valves), each linked to an LPP.

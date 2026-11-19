@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
@@ -7,12 +7,14 @@ import { MODELS, SAMPLE_22K_SPEC } from './seed';
 import { ALL_ROWS, specFor } from './engine';
 import { sheetRows } from '../lib/xlsxRows';
 
+// Amber's sample sheet is customer material and is not in git (see .gitignore). Put it at this path to run the import tests.
 const file = resolve(__dirname, '../../docs/amber/Sample_spec_sheet.xlsx');
+const hasSample = existsSync(file);
 const rowsOf = (wb: XLSX.WorkBook, name: string): Rows => sheetRows(XLSX, wb.Sheets[name]);
 
-describe("Amber 'SAC INV Specs' import", () => {
-  const wb = XLSX.read(readFileSync(file), { cellDates: true });
-  const parsed = parseAmberSheet(rowsOf(wb, 'SAC INV Specs'));
+describe.skipIf(!hasSample)("Amber 'SAC INV Specs' import (needs docs/amber/Sample_spec_sheet.xlsx)", () => {
+  const wb = hasSample ? XLSX.read(readFileSync(file), { cellDates: true }) : XLSX.utils.book_new();
+  const parsed = hasSample ? parseAmberSheet(rowsOf(wb, 'SAC INV Specs')) : parseAmberSheet([]);
 
   it('reads the sample sheet into exactly the seeded 22K 5S INV spec', () => {
     const differs = Object.keys(SAMPLE_22K_SPEC).filter((k) => (parsed.spec[k] ?? '') !== SAMPLE_22K_SPEC[k]);
