@@ -6,6 +6,7 @@ import type {
 } from '../domain/types';
 
 import type { Item, ItemHit } from '../domain/itemMaster';
+import type { CpPrice } from '../domain/cpLibrary';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -112,6 +113,8 @@ export interface ApiClient {
   markRead(ids: string[] | 'all'): Promise<Notification[]>;
   /** POST /api/requests/:rmId/seen — clears the "Changed" badge for this user */
   markSeen(id: string): Promise<Request>;
+  /** GET /api/costing/change-point-prices — the change point price library (Costing only) */
+  cpLibrary(): Promise<CpPrice[]>;
   /** GET /api/outbox — every mock email; quotation bodies only for Costing */
   outbox(): Promise<OutboxMail[]>;
   /** GET /api/audit */

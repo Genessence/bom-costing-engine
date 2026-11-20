@@ -253,6 +253,25 @@ describe('mock API', () => {
     }
   });
 
+  it('change point prices go into the library (Costing only) and are approved when the quote is sent', async () => {
+    const api = mk();
+    for (const who of ['rahul', 'navdeep', 'ritika']) { await api.login(who); await expect(api.cpLibrary()).rejects.toMatchObject({ status: 403 }); }
+    await api.login('vivek');
+    const r = (await api.requests()).find((x) => x.id === 'REQ-2611-017-M1')!; // Voltas, COSTING
+    const before = (await api.cpLibrary()).length;
+    await api.saveCostEntries(r.id, { cpCost: { [r.changes[0].id]: -220 } });
+    await api.saveCostEntries(r.id, { cpCost: { [r.changes[0].id]: -215 } });
+    const lib = await api.cpLibrary();
+    expect(lib).toHaveLength(before + 1);
+    expect(lib.at(-1)).toMatchObject({ price: -215, quarter: 'Q4 2026', approved: false, rm: r.id, by: 'vivek' });
+    const cur = (await api.requests()).find((x) => x.id === r.id)!;
+    const snap = freshDB().manual;
+    const q = quote({ spec: cur.spec, changes: cur.changes, parts: cur.parts }, { snap, lpp: SAP_LPP, features: FEATURE_PRICES });
+    const v = await api.saveVersion(r.id, { input: { spec: cur.spec, changes: cur.changes, parts: cur.parts }, snap, lpp: {}, features: FEATURE_PRICES, priceMode: 'lpp', total: q.total, material: q.material, source: 'AICM', basis: 'Q3-2026', note: '' });
+    await api.sendMail(v.id, { to: ['buyer@voltas.example'], cc: [] });
+    expect((await api.cpLibrary()).at(-1)!.approved).toBe(true);
+  });
+
   it('a lead cannot approve the seeded 22K 5S INV while required fields are blank or a TBD has no owner', async () => {
     const api = mk();
     await api.login('navdeep');

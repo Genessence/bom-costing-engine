@@ -8,6 +8,7 @@ import type {
   AuditEvent, FeaturePrices, MailRecord, Milestone, Model, Notification, OutboxMail, QuoteInput, RateSnapshot, Request, Scenario, Version,
 } from '../../domain/types';
 import { snapshot } from '../../domain/revisions';
+import { cpKey, quarterOf, type CpPrice } from '../../domain/cpLibrary';
 import { emailOf } from '../../domain/seed';
 
 /** v4: requests hold several request-models (REQ-…-M1), routed to an R&D head's team. */
@@ -28,6 +29,23 @@ export interface DB {
   outbox: OutboxMail[];
   /** userId → rmId → latest revision number the user opened. */
   seen: Record<string, Record<string, number>>;
+  /** Change point price library (Costing only). */
+  cpLibrary: CpPrice[];
+}
+
+/** Prices Costing put on change points in past quotes. */
+function seedLibrary(): CpPrice[] {
+  const rows: [string, string, string, string, string, string, number, string][] = [
+    ['Front panel', 'Amber generic panel', 'Voltas design panel (generic panel removed)', 'M-VL18', 'REQ-2509-007-M1', '2025-10-06', -185, 'pooja'],
+    ['Front panel', 'Amber generic panel', 'Voltas design panel (generic panel removed)', 'M-VL18', 'REQ-2603-012-M1', '2026-04-12', -198, 'pooja'],
+    ['Front panel', 'Amber generic panel', 'Voltas design panel (generic panel removed)', 'M-VL18', 'REQ-2611-017-M1', '2026-08-21', -210, 'vivek'],
+    ['Front panel', 'Amber generic panel', 'Daikin design panel (generic panel removed)', 'M-DK18', 'REQ-2611-014-M1', '2026-10-14', -210, 'vivek'],
+    ['Display', 'Standard LED', 'Hidden LED display', 'M-DK18', 'REQ-2603-004-M1', '2026-04-02', 140, 'vivek'],
+    ['Display', 'Standard LED', 'Hidden LED display', 'M-LG24', 'REQ-2512-010-M1', '2026-01-06', 128, 'vivek'],
+    ['Wi-Fi module', 'None', 'Built-in Wi-Fi', 'M-PN18', 'REQ-2604-016-M1', '2026-08-04', 305, 'pooja'],
+    ['Remote', 'Standard remote', 'Backlit remote', 'M-HT18', 'REQ-2604-016-M1', '2026-07-18', 42, 'pooja'],
+  ];
+  return rows.map(([label, from, to, model, rm, date, price, by], i) => ({ id: 'CPL-' + (100 + i), key: cpKey({ label, from, to }), label, from, to, model, rm, date, quarter: quarterOf(date), price, by, approved: true }));
 }
 
 export { addDays };
@@ -114,6 +132,7 @@ export function freshDB(): DB {
       { id: 'MAIL-1', t: '2026-11-10 12:15', from: 'bom-costing@ambergroupindia.example', to: [emailOf('rahul')], cc: [emailOf('mahendra')], subject: 'REQ-2611-025 · VL-185V-5S: spec Rev 2 submitted', body: 'Sana Qureshi submitted Rev 2 of the VL-185V-5S spec.\n\nChanged since Rev 1:\n• Performance: ISEER: 5.1 → ' + (vl?.spec.iseer ?? '') + '\n• Condenser: FPI: 18 → ' + (vl?.spec.cdFpi ?? '') + '\n• Noise level: 42 → ' + (vl?.spec.noise ?? '') + '\n\nOpen in BOM Costing to review.', rm: 'REQ-2611-025-M2', kind: 'submit' },
     ],
     seen: {},
+    cpLibrary: seedLibrary(),
   };
 }
 
@@ -126,7 +145,7 @@ export function loadDB(): DB {
     const s = storage()?.getItem(STORE_KEY);
     if (s) {
       const db = JSON.parse(s) as DB;
-      if (db && Array.isArray(db.requests) && db.requests.every((r) => r.group && r.revisions) && db.outbox && db.timelines && db.featurePrices) return db;
+      if (db && Array.isArray(db.requests) && db.requests.every((r) => r.group && r.revisions) && db.outbox && db.cpLibrary && db.timelines && db.featurePrices) return db;
     }
   } catch { /* corrupt or blocked storage: fall back to seed */ }
   return freshDB();

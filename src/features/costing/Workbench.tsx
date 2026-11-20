@@ -17,6 +17,7 @@ import { useToast } from '../../state/toasts';
 import { useUiState } from '../../state/uiMemory';
 import { useLoad } from '../../state/useLoad';
 import { UnitArt } from './UnitArt';
+import { historyFor, lastPrice } from '../../domain/cpLibrary';
 
 const model = (id: string) => MODELS.find((m) => m.id === id)!;
 const WEIGHT_KEYS: WeightCode[] = ['CU', 'AL', 'ST', 'PL', 'RF'];
@@ -115,6 +116,7 @@ function Bench({ x }: { x: Request }) {
     try {
       const r = await api.saveCostEntries(x.id, e);
       patch({ requests: data.requests.map((q) => (q.id === r.id ? r : q)) });
+      if (e.cpCost) void refresh('cpLib');
       return null;
     } catch (err) { return (err as Error).message; }
   };
@@ -219,7 +221,7 @@ function Bench({ x }: { x: Request }) {
                     <td className="muted">{r.from}</td><td>{r.to}</td>
                     <td className="r">{r.auto
                       ? <span className={'num ' + (r.effect > 0 ? 'diff-up' : r.effect < 0 ? 'diff-dn' : '')}>{r.effect >= 0 ? '+' : '−'}{fmt.inr(Math.abs(r.effect))}</span>
-                      : <MoneyCell key={r.id + ':' + (r.priced ? r.effect : '')} id={'cp-' + r.id} label={'Cost effect for ' + (r.label || 'change point')} value={r.priced ? Math.round(r.effect) : null} onCommit={(v) => setCp(r.id, v)} />}</td>
+                      : <CpCell r={r} lib={data.cpLib} onCommit={(v) => setCp(r.id, v)} />}</td>
                   </tr>
                 ))}
                 {!c.changeRows.length ? <tr><td colSpan={4} className="small muted">{base ? 'Same as the base model.' : 'No base model, so no change points.'}</td></tr> : null}
@@ -356,17 +358,39 @@ function Bench({ x }: { x: Request }) {
   );
 }
 
-/* Editable money cell: commits on blur or Enter (empty clears); Esc cancels. A rejected value stays in the box with an inline error. */
-function MoneyCell({ id, label, value, placeholder, autoFocus, onCommit, onCancel }: {
-  id: string; label: string; value: number | null; placeholder?: string; autoFocus?: boolean;
+/* A manual change point's cost, pre-filled from the change point price library with its quarter and history. */
+function CpCell({ r, lib, onCommit }: { r: { id: string; label: string; from: string; to: string; priced: boolean; effect: number }; lib: import('../../domain/cpLibrary').CpPrice[]; onCommit(v: string): Promise<string | null> }) {
+  const lp = lastPrice(lib.filter((e) => e.rm !== r.id || e.approved), r);
+  const hist = historyFor(lib, r);
+  return (
+    <span className="cp-cell">
+      <MoneyCell key={r.id + ':' + (r.priced ? r.effect : '') + ':' + (lp?.id ?? '')} id={'cp-' + r.id} label={'Cost effect for ' + (r.label || 'change point')}
+        value={r.priced ? Math.round(r.effect) : null} suggest={!r.priced && lp ? lp.price : null} onCommit={onCommit} />
+      {lp ? <span className={'small ' + (lp.stale ? 'warn-t' : 'muted')}>{r.priced ? 'Last' : 'Pre-filled from'} {fmt.inr(lp.price)}, {lp.quarter}{lp.approved ? '' : ' (not yet sent)'}{lp.stale ? ': more than a quarter old, check it' : ''}</span>
+        : <span className="small muted">No price in the library yet</span>}
+      {hist.length ? (
+        <details className="pop"><summary className="small">History ({hist.length})</summary>
+          <div className="pop-b"><table className="tbl"><thead><tr><th>Quarter</th><th>Model</th><th className="r">Price</th><th>By</th></tr></thead><tbody>
+            {hist.map((e) => <tr key={e.id}><td className="small">{e.quarter}<div className="muted">{e.date}</div></td><td className="small">{model(e.model)?.code ?? e.model}<div className="muted">{e.rm}</div></td><td className="r num">{fmt.inr(e.price)}</td><td className="small">{person(e.by).name.split(' ')[0]}{e.approved ? '' : <div className="warn-t">draft</div>}</td></tr>)}
+          </tbody></table></div></details>
+      ) : null}
+    </span>
+  );
+}
+
+/* Editable money cell: commits on blur or Enter (empty clears); Esc cancels. A rejected value stays in the box with an inline error.
+   `suggest` pre-fills an empty cell (e.g. the last library price); leaving the cell keeps the suggestion. */
+function MoneyCell({ id, label, value, placeholder, autoFocus, suggest, onCommit, onCancel }: {
+  id: string; label: string; value: number | null; placeholder?: string; autoFocus?: boolean; suggest?: number | null;
   onCommit(raw: string): Promise<string | null>; onCancel?(): void;
 }) {
-  const init = value == null ? '' : String(value);
+  const saved = value == null ? '' : String(value);
+  const init = value == null && suggest != null ? String(Math.round(suggest)) : saved;
   const [v, setV] = useState(init);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const commit = async () => {
-    if (v.trim() === init.trim()) { onCancel?.(); return; }
+    if (v.trim() === saved.trim()) { onCancel?.(); return; }
     setBusy(true);
     const e = await onCommit(v);
     setBusy(false);
@@ -378,6 +402,7 @@ function MoneyCell({ id, label, value, placeholder, autoFocus, onCommit, onCance
         aria-invalid={err ? true : undefined} aria-describedby={err ? id + '-err' : undefined} aria-busy={busy} readOnly={busy}
         onChange={(e) => { setV(e.target.value); setErr(null); }} onBlur={() => void commit()}
         onKeyDown={(e) => { if (e.key === 'Enter') void commit(); if (e.key === 'Escape') { setV(init); setErr(null); onCancel?.(); } }} />
+      {value == null && suggest != null ? <span className="sr-only">Pre-filled with the last library price; press Enter to keep it</span> : null}
       {err ? <span id={id + '-err'} className="small warn-t" role="alert">{err}</span> : null}
     </span>
   );

@@ -12,6 +12,7 @@ import { tracked } from '../inspector';
 import { getItem, matchPart, searchItems } from '../../domain/itemMaster';
 import { diffRevisions, snapshot } from '../../domain/revisions';
 import { quoteTemplate } from '../../domain/mail';
+import { cpKey, quarterOf } from '../../domain/cpLibrary';
 import { freshDB, loadDB, requestDefaults, resetDB, saveDB, type DB } from './db';
 
 export interface MockOptions {
@@ -248,6 +249,10 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
           if (!c) throw new ApiError(404, 'No change point ' + cid);
           if (!ok(v, true)) throw new ApiError(400, 'A change point cost is a number of rupees (negative for a saving)');
           c.cost = v;
+          // The library keeps one working price per change per request; it is approved when the quote is sent.
+          const key = cpKey(c);
+          DB.cpLibrary = DB.cpLibrary.filter((x) => !(x.rm === r.id && x.key === key && !x.approved));
+          if (v !== null) DB.cpLibrary.push({ id: 'CPL-' + ++seq, key, label: c.label, from: c.from, to: c.to, model: r.model, rm: r.id, date: '2026-11-11', quarter: quarterOf('2026-11-11'), price: v, by: u.id, approved: false });
         });
         Object.entries(e?.partPrice ?? {}).forEach(([pid, v]) => {
           const p = r.parts.find((x) => x.id === pid);
@@ -561,6 +566,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         const r = DB.requests.find((x) => x.id === v.req);
         if (r) { r.status = 'SENT'; r.hist.push({ t: nowStamp(), who: u.id, a: 'Sent customer sheet', n: 'v' + v.v + ' to ' + v.sentTo + (cc.length ? ' (cc ' + cc.join(', ') + ')' : '') }); }
         DB.mails.unshift({ t: nowStamp(), to: v.sentTo, ver: verId });
+        DB.cpLibrary.forEach((x) => { if (x.rm === v.req) x.approved = true; });
         mail({ kind: 'quote', costing: true, rm: v.req, to, cc, subject: t.subject, body: t.body, attachment: { name: 'BOM_Costing_' + m.code.replace(/[^A-Za-z0-9._-]+/g, '_') + '_v' + v.v + '_customer.xlsx', rows: 0 } });
         if (r) notify([r.kam ?? ''], { kind: 'quote', title: 'Quote sent: ' + m.code, body: u.name + ' sent the quotation to ' + to.length + ' customer contact' + (to.length > 1 ? 's' : '') + '.', rm: r.id });
         audit(u.id, 'Emailed customer sheet v' + v.v + ' to ' + v.sentTo, v.req);
@@ -603,6 +609,8 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         (DB.seen[u.id] ??= {})[r.id] = r.revisions[r.revisions.length - 1]?.n ?? 0;
         return out(r);
       }, 80),
+
+    cpLibrary: () => call('GET', '/api/costing/change-point-prices', () => { allow('costing:read', 'Change point prices are visible to the costing team only'); return DB.cpLibrary; }, 180),
 
     outbox: () =>
       call('GET', '/api/outbox', () => {

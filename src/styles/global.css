@@ -499,3 +499,8 @@ body:has(.scrim) .api-pill{right:auto;left:18px}
 .ob-list li:hover,.ob-list li:focus-visible{background:var(--paper-2)}
 .ob-list li.on{background:var(--mint-wash);box-shadow:inset 3px 0 0 var(--pine)}
 .ob-subj{font-size:13.5px}
+.cp-cell{display:grid;justify-items:end;gap:2px}
+.pop{position:relative}
+.pop summary{cursor:pointer;color:var(--pine-3);list-style:none}
+.pop summary::-webkit-details-marker{display:none}
+.pop[open] .pop-b{position:absolute;right:0;top:20px;z-index:30;background:var(--paper);border:1px solid var(--line);border-radius:var(--r-sm);box-shadow:0 12px 30px rgba(0,0,0,.15);padding:6px;min-width:320px;text-align:left}

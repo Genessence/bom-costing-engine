@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, type CommodityState } from '../api';
 import { snapshotFrom } from '../domain/engine';
+import type { CpPrice } from '../domain/cpLibrary';
 import { COMMODITIES, FEATURE_PRICES, MODELS, QUARTER_BASIS } from '../domain/seed';
 import type {
   ApprovedPart, AuditEvent, FeaturePrices, LppMap, Notification, Person, QuoteCtx, RateMode, RateSnapshot, Request, Scenario, Version,
@@ -22,8 +23,10 @@ export interface Data {
   features: FeaturePrices | null;
   /** The signed-in user's bell. */
   notifs: Notification[];
+  /** Change point price library. Costing only. */
+  cpLib: CpPrice[];
 }
-const EMPTY: Data = { requests: [], versions: [], scenarios: [], audit: [], com: null, parts: [], lpp: {}, features: null, notifs: [] };
+const EMPTY: Data = { requests: [], versions: [], scenarios: [], audit: [], com: null, parts: [], lpp: {}, features: null, notifs: [], cpLib: [] };
 export const SEED_MANUAL = Object.fromEntries(COMMODITIES.map((c) => [c.code, c.q3])) as RateSnapshot;
 
 interface Session {
@@ -72,6 +75,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       case 'features': return { features: await api.featurePrices() };
       case 'lpp': return { lpp: await api.sapLpp(codesInUse(cur.parts, cur.requests)) };
       case 'notifs': return { notifs: await api.notifications() };
+      case 'cpLib': return { cpLib: await api.cpLibrary() };
     }
   }, []);
 
@@ -84,7 +88,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const r = await api.login(uid);
     const costing = r.user.role === 'costing';
     const first: (keyof Data)[] = ['requests', 'audit', 'parts', 'notifs'];
-    if (costing) first.push('versions', 'com', 'scenarios', 'features');
+    if (costing) first.push('versions', 'com', 'scenarios', 'features', 'cpLib');
     const loaded = Object.assign({ ...EMPTY }, ...(await Promise.all(first.map((k) => fetchKey(k, 'aicm', EMPTY))))) as Data;
     if (costing) Object.assign(loaded, await fetchKey('lpp', 'aicm', loaded));
     setData(loaded);
