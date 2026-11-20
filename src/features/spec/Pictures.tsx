@@ -8,10 +8,11 @@ import { useToast } from '../../state/toasts';
 const SLOTS: [PicSlot, string][] = [['idu', 'IDU Picture'], ['odu', 'ODU Picture'], ['remote', 'Remote Picture']];
 
 /** Amber's three picture cells. Pictures are resized in the browser and saved straight away (not part of the draft). */
-export function Pictures({ x, editable, onChange }: { x: Request; editable: boolean; onChange(r: Request): void }) {
+export function Pictures({ x, editable, onChange, bare }: { x: Request; editable: boolean; onChange(r: Request): void; bare?: boolean }) {
   const toast = useToast();
   const [busy, setBusy] = useState<PicSlot | null>(null);
   const [open, setOpen] = useState<PicSlot | null>(null);
+  const [missing, setMissing] = useState<Partial<Record<PicSlot, boolean>>>({});
   const inputs = useRef<Partial<Record<PicSlot, HTMLInputElement | null>>>({});
 
   const upload = async (slot: PicSlot, f: File | undefined) => {
@@ -35,33 +36,35 @@ export function Pictures({ x, editable, onChange }: { x: Request; editable: bool
 
   return (
     <div className="spec-sec">
-      <h4>Pictures <span className="chip">Saved on upload</span></h4>
+      {bare ? null : <h4>Pictures <span className="chip">Saved on upload</span></h4>}
       <div className="pics">
         {SLOTS.map(([slot, label]) => {
-          const src = x.pics[slot];
+          const own = x.pics[slot];
+          // Amber's default picture from the sheet (the same for every spec) until R&D uploads one for this model.
+          const src = own ?? (missing[slot] ? undefined : '/amber-spec/' + slot + '.png');
           return (
             <figure key={slot} className="pic">
               {src
-                ? <button className="pic-thumb" onClick={() => setOpen(slot)} aria-label={'Enlarge ' + label}><img src={src} alt={label} /></button>
+                ? <button className="pic-thumb" onClick={() => setOpen(slot)} aria-label={'Enlarge ' + label}><img src={src} alt={label} onError={() => { if (!own) setMissing((m) => ({ ...m, [slot]: true })); }} /></button>
                 : <div className="pic-thumb empty">No {label.replace(' Picture', '')} picture yet</div>}
               <figcaption>
-                <b className="small">{label}</b>
+                <b className="small">{label}</b>{src && !own ? <span className="small muted">Amber default</span> : null}
                 {editable ? <span className="row-x">
                   <input ref={(el) => { inputs.current[slot] = el; }} type="file" accept={PICTURE_ACCEPT} className="sr-only" id={'pic-' + slot} tabIndex={-1} aria-hidden="true" onChange={(e) => void upload(slot, e.target.files?.[0])} />
                   <button className="btn sm" id={'picbtn-' + slot} disabled={!!busy} onClick={() => inputs.current[slot]?.click()}>{busy === slot ? 'Saving…' : src ? 'Replace' : 'Upload'}<span className="sr-only"> {label}</span></button>
-                  {src ? <button className="btn sm ghost" disabled={!!busy} onClick={() => void remove(slot)}>Remove<span className="sr-only"> {label}</span></button> : null}
+                  {own ? <button className="btn sm ghost" disabled={!!busy} onClick={() => void remove(slot)}>Remove<span className="sr-only"> {label}</span></button> : null}
                 </span> : null}
               </figcaption>
             </figure>
           );
         })}
       </div>
-      {open && x.pics[open] ? <Lightbox src={x.pics[open]!} label={SLOTS.find((s) => s[0] === open)![1]} onClose={() => setOpen(null)} /> : null}
+      {open ? <Lightbox src={x.pics[open] ?? '/amber-spec/' + open + '.png'} label={SLOTS.find((s) => s[0] === open)![1]} onClose={() => setOpen(null)} /> : null}
     </div>
   );
 }
 
-function Lightbox({ src, label, onClose }: { src: string; label: string; onClose(): void }) {
+export function Lightbox({ src, label, onClose }: { src: string; label: string; onClose(): void }) {
   const ref = useRef<HTMLButtonElement>(null);
   const close = useRef(onClose);
   close.current = onClose;

@@ -1,5 +1,5 @@
 /* Brands: brand cards → the brand's models → each model's approved specs (newest first) → revisions with compare
-   and remarks. Specs open read-only in the Excel or Form view. Quote totals are Costing only (the API drops them). */
+   and remarks. Specs open read-only in the spec sheet. Quote totals are Costing only (the API drops them). */
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../api';
@@ -73,7 +73,7 @@ function ModelSpecs({ brand, modelId }: { brand: string; modelId: string }) {
         <div className="page-head"><div className="t">
           <div className="crumbs"><Link to="/brands">Brands</Link> / <Link to={'/brands/' + encodeURIComponent(brand)}>{brand}</Link> / {m?.code ?? modelId}</div>
           <h1>{m?.name ?? modelId}</h1>
-          <p>Approved specs for {m?.code}, newest first. Each one opens read-only in the Excel or Form view; revisions can be compared and remarks added.</p>
+          <p>Approved specs for {m?.code}, newest first. Each one opens read-only in the spec sheet; revisions can be compared and remarks added.</p>
         </div><span className="chip">{specs.length} approved</span></div>
         {specs.length ? (
           <div className="grid" style={{ gap: 12 }}>
@@ -94,8 +94,7 @@ function ModelSpecs({ brand, modelId }: { brand: string; modelId: string }) {
                   {isOpen ? (
                     <div className="panel-b" id={'acc-' + s.rm}>
                       <div className="row-x" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
-                        <Link className="btn sm primary" to={'/spec/' + s.rm + '?from=brands&view=excel'}>Open in Excel view</Link>
-                        <Link className="btn sm" to={'/spec/' + s.rm + '?from=brands&view=form'}>Open in Form view</Link>
+                        <Link className="btn sm primary" to={'/spec/' + s.rm + '?from=brands'}>Open spec sheet</Link>
                         {costing && s.quote ? <span className="small muted">Quoted v{s.quote.v} at {fmt.inr(s.quote.total)} per set for {s.quote.quarter}{s.quote.sentTo ? ', sent to ' + s.quote.sentTo : ''} (Costing only)</span> : null}
                       </div>
                       <div className="grid g2" style={{ alignItems: 'start' }}>

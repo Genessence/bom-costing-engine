@@ -2,17 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../../api';
 import { busyLabel, Loaded, person, StatusPill } from '../../components/ui';
-import { diffSpecs, fromCell } from '../../domain/amberXlsx';
+import { diffSpecs } from '../../domain/amberXlsx';
 import { getLayout } from '../../domain/amber/layout';
-import { ExcelGrid, type ExcelGridHandle } from '../../components/sheet/ExcelGrid';
-import { useUiState } from '../../state/uiMemory';
+import { formBlocks } from '../../domain/amber/formLayout';
 import { ChangeGrid, PartGrid } from './ListSections';
 import { RemarksPanel, RevisionsPanel, WhatChangedPanel } from './SpecSide';
 import { costingSpecRows } from '../../domain/costingSpecs';
 import { isChanged, liveChanges } from '../../domain/revisions';
-import type { CellMark } from '../../components/sheet/ExcelGrid';
 import {
-  ALL_ROWS, computedValue, INTERNAL_KEYS, internalSummary, isTbd, partFill, quote, rowDef, rowVisible, specLabel, validateSpec, type SpecRowDef,
+  computedValue, internalSummary, isTbd, partFill, quote, rowDef, rowVisible, specLabel, validateSpec, type SpecRowDef,
 } from '../../domain/engine';
 import { fmt } from '../../domain/format';
 import { canEditSpec, canRecheck, canRemark, seesCosts } from '../../domain/permissions';
@@ -24,7 +22,10 @@ import { useSession, useUser } from '../../state/session';
 import { useToast } from '../../state/toasts';
 import { useLoad } from '../../state/useLoad';
 import { ImportDrawer, type ImportPreview } from './ImportDrawer';
-import { Pictures } from './Pictures';
+import { Lightbox, Pictures } from './Pictures';
+
+/** A live change by someone else (from → to, who, when) and the remarks pinned to a field. */
+interface CellMark { from?: string; to?: string; who?: string; t?: string; remarks?: number }
 
 const model = (id: string) => MODELS.find((m) => m.id === id)!;
 const OWNERS = [...ENGINEERS, 'navdeep', 'mahendra'];
@@ -72,12 +73,10 @@ function Sheet({ x }: { x: Request }) {
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const gridRef = useRef<ExcelGridHandle>(null);
-  const [view, setView] = useUiState<'excel' | 'form'>('specView', () => 'excel');
   const [qs] = useSearchParams();
   const fromBrand = qs.get('from') === 'brands';
-  useEffect(() => { const v = qs.get('view'); if (v === 'excel' || v === 'form') setView(v); }, [qs.get('view')]); // eslint-disable-line react-hooks/exhaustive-deps
   const layout = getLayout();
+  const blocks = formBlocks(layout);
   const [checking, setChecking] = useState(false);
   const recheck = async (quiet = false) => {
     setChecking(true);
@@ -138,9 +137,6 @@ function Sheet({ x }: { x: Request }) {
   }, [dirty]);
   const leave = (to: string) => { if (!dirty || window.confirm('You have ' + (n + nInternal) + ' unsaved change' + (n + nInternal > 1 ? 's' : '') + ' on this spec. Leave without saving?')) nav(to); };
   const jump = (k: string, target?: string) => {
-    // TBD owner / due date controls live in the Form view; everything else jumps to its cell in the Excel view.
-    if (view === 'excel' && !target && gridRef.current?.focusKey(k)) return;
-    if (view === 'excel') { setView('form'); requestAnimationFrame(() => { if (!jumpTo(k, target)) toast(specLabel(k) + ' is hidden for this model type.', true); }); return; }
     if (jumpTo(k, target)) return;
     toast(specLabel(k) + ' is hidden for this model type. Change the Type, or clear it in the hidden rows.', true);
   };
@@ -152,16 +148,6 @@ function Sheet({ x }: { x: Request }) {
   });
   const editMany = (vals: Record<string, string>) => Object.entries(vals).forEach(([k, v]) => edit(k, v));
   const setInternalKey = (k: string, v: string) => setInternal((d) => { const nx = { ...d }; if (v !== (x.spec[k] ?? '')) nx[k] = v; else delete nx[k]; return nx; });
-  /** A cell typed in the Excel view: converts Amber's notation ("7mm+0.21", "950 MM") back into the fields. */
-  const onCellEdit = (keys: string[], text: string) => {
-    const k = keys[0];
-    if ((INTERNAL_KEYS as string[]).includes(k)) { setInternalKey(k, text); return; }
-    if (k === 'baseModel') { edit('baseModel', text); return; }
-    const d = rowDef(k);
-    if (d?.kind === 'part' && d.slot) { editMany({ [k]: text, ...partFill(d.slot, text) }); return; }
-    if (d && (d.kind === 'choice' || d.kind === 'yn' || d.kind === 'yno' || d.kind === 'text')) { edit(k, text); return; }
-    editMany(fromCell(keys, text));
-  };
   const setTbdMeta = (k: string, meta: TbdMeta | null) => setTbd((t) => ({ ...t, [k]: meta }));
 
   const patchOut = () => ({
@@ -251,8 +237,6 @@ function Sheet({ x }: { x: Request }) {
   };
   const onPicture = (r: Request) => patch({ requests: data.requests.map((q) => (q.id === r.id ? r : q)) });
 
-  let no = 0;
-  const sections = SPEC_TEMPLATE.filter((s) => !s.internal || costs);
   return (
     <>
       <div className="page-head">
@@ -290,66 +274,68 @@ function Sheet({ x }: { x: Request }) {
         {n ? <button className="btn sm primary" onClick={save} disabled={!!busy}>Save</button> : null}
         {nInternal ? <button className="btn sm primary" onClick={saveInternal} disabled={!!busy}>Save summary</button> : null}
         <button className="btn sm ghost" onClick={() => { resetDrafts(); setInternal({}); }}>Discard</button></div> : null}
-      <div className={'grid g-main spec-layout ' + (view === 'excel' ? 'xlview' : '')}
-        onFocusCapture={(e) => { if (view !== 'form') return; const m = (e.target as HTMLElement).id?.match(/^spec-(.+)$/); if (m && rowDef(m[1])) setSelKey(m[1]); }}>
-        <div className="panel"><div className="panel-b">
-          <div className="view-tabs row-x" role="tablist" aria-label="Spec view">
-            <div className="seg">
-              <button role="tab" aria-selected={view === 'excel'} className={view === 'excel' ? 'on' : ''} onClick={() => setView('excel')}>Excel view</button>
-              <button role="tab" aria-selected={view === 'form'} className={view === 'form' ? 'on' : ''} onClick={() => setView('form')}>Form view</button>
-            </div>
-            <span className="spacer"></span>
-            {view === 'excel' ? <span className="small muted">{layout.fallback ? 'Template layout (Amber\'s workbook layout is not on this machine).' : 'Amber\'s SAC INV Specs layout.'} {editable ? 'Click a cell and type; Enter, Tab and arrows move; paste a column to fill down.' : ''}</span> : null}
-          </div>
-          {view === 'excel' ? (<>
-            {editable ? <details className="pic-details"><summary className="small">Model pictures: replace the IDU, ODU or Remote picture for this model (the other pictures are Amber's defaults)</summary>
-              <Pictures x={x} editable={editable} onChange={onPicture} /></details> : null}
-            <ExcelGrid ref={gridRef} layout={layout} spec={spec} pics={x.pics} editable={editable} showInternal={costs} internalEditable={costs} parts={data.parts}
-              label={'Spec sheet ' + (spec.model || m.code)}
-              changed={new Set([...Object.keys(draft), ...Object.keys(internal), ...(draft.evOd != null ? ['evWall'] : []), ...(draft.cdOd != null ? ['cdWall'] : [])])}
-              warn={Object.fromEntries(check.warnings.map((w) => [w.k, w.msg]))}
-              onEdit={onCellEdit} marks={marks} onSelect={(ks) => setSelKey(ks.find((k) => k !== 'evWall' && k !== 'cdWall') ?? null)}
-              changes={<ChangeGrid rows={live.changeRows} list={curChanges} editable={editable} costs={costs} onChange={setChanges} />}
-              newParts={<PartGrid rows={live.partRows} list={curParts} editable={editable} costs={costs} onChange={setParts} onRecheck={parts || !canRecheck(u, x) ? undefined : () => void recheck()} checking={checking} />} />
-          </>) : sections.map((sec) => {
-            if (sec.kind === 'pictures') return <Pictures key={sec.id} x={x} editable={editable} onChange={onPicture} />;
-            if (sec.kind === 'base') {
-              return <BaseSection key={sec.id} sec={sec} spec={spec} editable={editable} costs={costs} draft={draft} edit={edit}
-                rows={live.changeRows} partRows={live.partRows} changes={curChanges} parts={curParts} setChanges={setChanges} setParts={setParts} onRecheck={parts || !canRecheck(u, x) ? undefined : () => void recheck()} checking={checking} />;
+      <div className="grid g-main spec-layout"
+        onFocusCapture={(e) => { const mm = (e.target as HTMLElement).id?.match(/^spec-(.+)$/); if (mm && rowDef(mm[1])) setSelKey(mm[1]); }}>
+        <div className="sheet-form" aria-label={'Spec sheet ' + (spec.model || m.code)}>
+          {blocks.map((b) => {
+            if (b.kind === 'internal' && !costs) return null;
+            if (b.kind === 'pictures') {
+              return (
+                <section key={b.id} className="sf-block sf-wide" aria-labelledby={'sfh-' + b.id}>
+                  <div className="sf-cat"><h3 id={'sfh-' + b.id}>{b.title}</h3><span className="small muted">IDU, ODU and Remote for this model. Saved on upload.</span></div>
+                  <div className="sf-fields"><Pictures x={x} editable={editable} onChange={onPicture} bare /></div>
+                </section>
+              );
             }
-            const rs = sec.rows.filter((r) => rowVisible(r, spec) || !!(spec[r.k] ?? '').trim());
-            if (!rs.length) return null;
-            const isInternal = !!sec.internal;
+            if (b.kind === 'base') {
+              const sec = SPEC_TEMPLATE.find((t) => t.kind === 'base')!;
+              return (
+                <section key={b.id} className="sf-block sf-wide" aria-labelledby={'sfh-' + b.id}>
+                  <div className="sf-cat"><h3 id={'sfh-' + b.id}>{b.title}</h3><span className="chip">Not on the customer sheet</span></div>
+                  <div className="sf-fields"><BaseSection sec={sec} spec={spec} editable={editable} costs={costs} draft={draft} edit={edit} bare
+                    rows={live.changeRows} partRows={live.partRows} changes={curChanges} parts={curParts} setChanges={setChanges} setParts={setParts} onRecheck={parts || !canRecheck(u, x) ? undefined : () => void recheck()} checking={checking} /></div>
+                </section>
+              );
+            }
+            const fs = b.fields.map((f) => ({ f, def: rowDef(f.k) })).filter((q): q is { f: typeof q.f; def: SpecRowDef } => !!q.def && (!q.def.sec.internal || costs))
+              .filter(({ def }) => rowVisible(def, spec) || !!(spec[def.k] ?? '').trim());
+            if (!fs.length) return null;
+            const isInternal = b.kind === 'internal';
             return (
-              <div className="spec-sec" key={sec.id}>
-                <h4>{sec.title} {isInternal ? <span className="chip warn">Costing only</span> : null}
-                  {isInternal ? <span className="spacer"></span> : null}
-                  {isInternal ? <><button className="btn sm" onClick={regenerate}>Regenerate from rows</button>
-                    <button className="btn sm primary" onClick={saveInternal} disabled={!nInternal || !!busy}>{busyLabel(busy === 'internal', nInternal ? 'Save ' + nInternal + ' row' + (nInternal > 1 ? 's' : '') : 'Save summary', 'Saving')}</button></> : null}
-                </h4>
-                {rs.map((rw) => {
-                  no++;
-                  const def = ALL_ROWS.find((a) => a.k === rw.k)!;
-                  const ro = isInternal ? !costs : !editable || rw.kind === 'computed';
-                  const val = rw.kind === 'computed' ? computedValue(rw.k, spec) : spec[rw.k] ?? '';
-                  const changed = isInternal ? rw.k in internal : rw.k in draft;
-                  const hidden = !rowVisible(rw, spec);
-                  return (
-                    <FieldRow key={rw.k} no={no} def={def} value={val} readOnly={ro || hidden} changed={changed} hidden={hidden} onClear={editable && hidden ? () => edit(rw.k, '') : undefined}
-                      warn={check.warnings.find((w) => w.k === rw.k)?.msg} missingPart={rw.kind === 'part' && !val}
-                      tbd={tbdNow[rw.k]} parts={data.parts} editable={editable}
-                      onChange={(v) => {
-                        if (isInternal) { setInternalKey(rw.k, v); return; }
-                        if (rw.kind === 'part' && rw.slot) { editMany({ [rw.k]: v, ...partFill(rw.slot, v) }); return; }
-                        edit(rw.k, v);
-                      }}
-                      onTbd={(meta) => setTbdMeta(rw.k, meta)} />
-                  );
-                })}
-              </div>
+              <section key={b.id} className={'sf-block' + (isInternal ? ' internal' : '') + (b.picture ? '' : ' no-pic')} aria-labelledby={'sfh-' + b.id}>
+                <div className="sf-cat">
+                  <h3 id={'sfh-' + b.id}>{b.title}</h3>
+                  {b.sub ? <span className="small muted">{b.sub}</span> : null}
+                  {isInternal ? <>
+                    <span className="chip warn">Costing only</span>
+                    <button className="btn sm" onClick={regenerate}>Regenerate from rows</button>
+                    <button className="btn sm primary" onClick={saveInternal} disabled={!nInternal || !!busy}>{busyLabel(busy === 'internal', nInternal ? 'Save ' + nInternal + ' row' + (nInternal > 1 ? 's' : '') : 'Save summary', 'Saving')}</button>
+                  </> : null}
+                </div>
+                {b.picture ? <div className="sf-pic"><CategoryPicture file={b.picture.file} label={b.picture.label || b.title} /></div> : null}
+                <div className="sf-fields">
+                  {fs.map(({ f, def }) => {
+                    const ro = isInternal ? !costs : !editable || def.kind === 'computed';
+                    const val = def.kind === 'computed' ? computedValue(def.k, spec) : spec[def.k] ?? '';
+                    const changed = isInternal ? def.k in internal : def.k in draft;
+                    const hidden = !rowVisible(def, spec);
+                    return (
+                      <FieldRow key={def.k} def={def} label={f.label} group={b.title} value={val} readOnly={ro || hidden} changed={changed} hidden={hidden} onClear={editable && hidden ? () => edit(def.k, '') : undefined}
+                        warn={check.warnings.find((w) => w.k === def.k)?.msg} missingPart={def.kind === 'part' && !val} mark={marks[def.k]} selected={selKey === def.k}
+                        tbd={tbdNow[def.k]} parts={data.parts} editable={editable}
+                        onChange={(v) => {
+                          if (isInternal) { setInternalKey(def.k, v); return; }
+                          if (def.kind === 'part' && def.slot) { editMany({ [def.k]: v, ...partFill(def.slot, v) }); return; }
+                          edit(def.k, v);
+                        }}
+                        onTbd={(meta) => setTbdMeta(def.k, meta)} />
+                    );
+                  })}
+                </div>
+              </section>
             );
           })}
-        </div></div>
+        </div>
 
         <aside className="grid spec-aside" style={{ alignContent: 'start' }} aria-label="Completeness and checks">
           <div className="panel"><div className="panel-h"><h3>Completeness</h3><span className={'chip ' + (check.canApprove ? 'mint' : 'warn')}>{check.canApprove ? 'Ready to approve' : 'Not ready'}</span></div><div className="panel-b">
@@ -406,7 +392,7 @@ function CheckItem({ k, msg, sev, onJump }: { k: string; msg: string; sev: 'warn
 }
 
 function FieldRow(p: {
-  no: number; def: SpecRowDef; value: string; readOnly: boolean; changed: boolean; warn?: string; missingPart: boolean; hidden?: boolean; onClear?(): void;
+  def: SpecRowDef; label: string; group: string; mark?: CellMark; selected?: boolean; value: string; readOnly: boolean; changed: boolean; warn?: string; missingPart: boolean; hidden?: boolean; onClear?(): void;
   tbd?: TbdMeta; parts: ApprovedPart[]; editable: boolean;
   onChange(v: string): void; onTbd(m: TbdMeta | null): void;
 }) {
@@ -414,7 +400,8 @@ function FieldRow(p: {
   const id = 'spec-' + def.k;
   const cls = [p.changed ? 'changed' : '', p.warn ? 'warned' : ''].join(' ').trim();
   const opts = def.options ?? [];
-  const desc = [p.warn ? id + '-w' : '', p.missingPart ? id + '-m' : '', p.hidden ? id + '-h' : ''].filter(Boolean).join(' ') || undefined;
+  const live = p.mark?.from != null || p.mark?.to != null;
+  const desc = [p.warn ? id + '-w' : '', p.missingPart ? id + '-m' : '', p.hidden ? id + '-h' : '', live || p.mark?.remarks ? id + '-l' : ''].filter(Boolean).join(' ') || undefined;
   const req = def.required || undefined;
   let input: JSX.Element;
   if (def.kind === 'part') {
@@ -439,17 +426,18 @@ function FieldRow(p: {
   }
   const showTbd = isTbd(value) && !def.sec.internal;
   return (
-    <div className={'spec-row ' + (def.sec.internal ? 'internal ' : '') + (p.hidden ? 'hidden-row' : '')}>
-      <span className="no num">{p.no}</span>
-      <label htmlFor={id}>{def.label}{def.unit ? <span className="muted"> ({def.unit})</span> : null}{def.required ? <><span className="req" aria-hidden="true"> *</span><span className="sr-only"> (required)</span></> : null}</label>
+    <div className={'spec-row ' + (def.sec.internal ? 'internal ' : '') + (p.hidden ? 'hidden-row ' : '') + (live ? 'live ' : '') + (p.selected ? 'sel' : '')}
+      title={live ? `${p.mark!.from || 'blank'} → ${p.mark!.to || 'blank'}, ${p.mark!.who ?? ''} ${p.mark!.t ?? ''}`.trim() : undefined}>
+      <label htmlFor={id}><span className="sr-only">{p.group}: </span>{p.label}{def.unit && !p.label.includes('(') && !p.label.toLowerCase().includes(def.unit.toLowerCase()) ? <span className="muted"> ({def.unit})</span> : null}{def.required ? <><span className="req" aria-hidden="true"> *</span><span className="sr-only"> (required)</span></> : null}</label>
       <div className="cell-stack">
         {input}
         {p.warn ? <span className="small warn-t" id={id + '-w'}>{p.warn}</span> : null}
         {p.missingPart ? <span className="small warn-t" id={id + '-m'}>Cost estimated, part code missing</span> : null}
         {p.hidden ? <span className="small warn-t" id={id + '-h'}>Doesn't apply to this model type {p.onClear ? <button className="linkish" onClick={p.onClear}>Clear<span className="sr-only"> {def.label}</span></button> : null}</span> : null}
+        {live || p.mark?.remarks ? <span className="small live-t" id={id + '-l'}>{live ? `Changed from ${p.mark!.from || 'blank'} by ${p.mark!.who ?? 'R&D'}${p.mark!.t ? ', ' + p.mark!.t : ''}` : ''}{live && p.mark?.remarks ? ' · ' : ''}{p.mark?.remarks ? '📌 ' + p.mark.remarks + ' remark' + (p.mark.remarks > 1 ? 's' : '') : ''}</span> : null}
         {showTbd ? <TbdControls k={def.k} meta={p.tbd} editable={p.editable} onTbd={p.onTbd} /> : null}
       </div>
-      <span className={'x small ' + (def.sec.internal ? '' : 'muted')}>{def.sec.internal ? 'Internal only' : def.kind === 'computed' ? 'Calculated' : 'Customer sheet'}</span>
+      <span className={'x small ' + (def.sec.internal ? '' : 'muted')}>{def.sec.internal ? 'Internal only' : def.kind === 'computed' ? 'Calculated' : ''}</span>
     </div>
   );
 }
@@ -474,15 +462,14 @@ function TbdControls({ k, meta, editable, onTbd }: { k: string; meta?: TbdMeta; 
 function BaseSection(p: {
   sec: SpecSectionDef; spec: Spec; editable: boolean; costs: boolean; draft: Record<string, string>; edit(k: string, v: string): void;
   rows: ReturnType<typeof quote>['changeRows']; partRows: ReturnType<typeof quote>['partRows'];
-  changes: ChangePoint[]; parts: NewPart[]; setChanges(c: ChangePoint[]): void; setParts(p: NewPart[]): void; onRecheck?(): void; checking?: boolean;
+  changes: ChangePoint[]; parts: NewPart[]; setChanges(c: ChangePoint[]): void; setParts(p: NewPart[]): void; onRecheck?(): void; checking?: boolean; bare?: boolean;
 }) {
   const { spec, editable, costs } = p;
   const base = BASE_MODELS.find((b) => b.id === spec.baseModel);
   return (
     <div className="spec-sec">
-      <h4>{p.sec.title} <span className="chip">Not on the customer sheet</span></h4>
+      {p.bare ? null : <h4>{p.sec.title} <span className="chip">Not on the customer sheet</span></h4>}
       <div className="spec-row">
-        <span className="no num">·</span>
         <label htmlFor="spec-baseModel">Base Model (for reference)<span className="req" aria-hidden="true"> *</span><span className="sr-only"> (required)</span></label>
         <div className="cell-stack">
           {editable
@@ -504,5 +491,21 @@ function BaseSection(p: {
       <PartGrid rows={p.partRows} list={p.parts} editable={editable} costs={costs} onChange={p.setParts} onRecheck={p.onRecheck} checking={p.checking} />
       <p className="small muted" style={{ margin: '4px 10px 0' }}>Bought-out slots priced from the approved-parts master: {Object.values(PART_SLOT_NAME).join(', ')}.</p>
     </div>
+  );
+}
+
+/** A category's picture from Amber's sheet (the same for every spec). Hidden when the picture file isn't on this machine. */
+function CategoryPicture({ file, label }: { file: string; label: string }) {
+  const [open, setOpen] = useState(false);
+  const [gone, setGone] = useState(false);
+  const src = '/amber-spec/' + file;
+  if (gone) return null;
+  return (
+    <>
+      <button className="sf-pic-btn" onClick={() => setOpen(true)} aria-label={'Enlarge ' + label + ' picture'}>
+        <img src={src} alt={label} loading="lazy" onError={() => setGone(true)} />
+      </button>
+      {open ? <Lightbox src={src} label={label} onClose={() => setOpen(false)} /> : null}
+    </>
   );
 }

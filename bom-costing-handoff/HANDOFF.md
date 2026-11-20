@@ -57,7 +57,7 @@ src/
 | `/history`, `/history/:verId` | Searchable versions; pick one to see details, pick two to compare (rate effect vs scope effect, rate table, features / new parts / change points added or removed) | costing |
 | `/customer/:verId` | Customer view vs internal view of the spec frozen in the version (customer drops the internal section, base model, change points and new parts; rows that don't apply, e.g. reverse valve on Cool only, are dropped too); customer .xlsx export; email compose; send from system | costing |
 | `/library`, `/library/:modelId` | Customer → series → model tree with search; model card with quote trend (costing only) and requests | all |
-| `/brands`, `/brands/:brand`, `/brands/:brand/:modelId` | Brand cards → models → approved specs (newest first) → revisions with compare and remarks; specs open read-only in Excel or Form view (`/spec/:rm?from=brands&view=excel|form`). Quote totals are sent to Costing only | KAM, heads, Costing |
+| `/brands`, `/brands/:brand`, `/brands/:brand/:modelId` | Brand cards → models → approved specs (newest first) → revisions with compare and remarks; specs open read-only in the spec sheet (`/spec/:rm?from=brands`). Quote totals are sent to Costing only | KAM, heads, Costing |
 | `/outbox` | Every email the system logged (spec submitted to the KAM, quotations to customers): to, cc, subject, body, attachment. Quotation bodies are hidden from non-Costing roles | all |
 | `/admin` | Users, permissions matrix, audit trail, reset demo data | admin |
 
@@ -182,7 +182,7 @@ Other pure logic, each with tests in `src/domain/*.test.ts`:
 20. Change points always add up exactly to the chassis difference, for blank, TBD, TBC or invalid values on any key. A change point's cost resets when R&D changes what the row says; a new part's price resets when its part code changes.
 21. Saving a version with unpriced rows, estimated part codes or zero-priced values needs an explicit acknowledgement in the save drawer.
 22. Multi-model: Rahul logs a 3-model Voltas request and picks a head; each model gets its own id, tabs on the request page and a roll-up ("1 of 3 models approved"). Another team's head gets 403 on allocate/approve.
-23. Excel view looks like Amber's sheet (merges, fills, pictures in column C, list blocks), edits in place with Excel keys and paste; the styled export round-trips through the importer.
+23. The spec sheet is one form laid out like Amber's sheet: each category from column B (Performance, Compressor, Evaporator…) with its picture from column C beside it and its fields under the sheet's own labels (column D), in Amber's row order; Model, Additional Features, Costing Specifications (Costing only) and Base model / Change Points / New Parts as their own blocks. Live changes show in yellow with from → to, who and when; remark pins and `?cell=` links land on the field. The styled .xlsx export still reproduces Amber's sheet and round-trips through the importer. (Replaces the earlier pixel Excel view, per the client: one portal form in the sheet's layout, not a copy of Excel.)
 24. New parts: description required; a matched description fills the SAP code; an unmatched part never blocks and Costing sees it priced from weight × material rate with an Estimated chip; Re-check SAP works.
 25. Rahul watches a model live: saved edits highlight with from → to, who, when; the submit email is in the Outbox; a cell remark notifies the engineer, whose bell opens the exact cell. Revisions compare shows changed fields only; Changed badges clear when opened.
 26. Costing: a manual change point pre-fills the last library price with its quarter, History lists past prices, a price older than a quarter warns; the price is approved once the quote is sent.
@@ -203,9 +203,9 @@ Source: `docs/amber/Sample_spec_sheet.xlsx` (not in git: it is Amber's customer 
 - Validation rules (warnings, never block): coil vs internal wall thickness; liquid line not smaller than gas line; pipe sizes vs service valves; EEV selected with no EEV part code; reverse valve on a Cool-only model; half load not equal to full load ÷ 2. Blockers: blank required fields, TBD without owner and due date.
 - Timeline defaults between milestones: +10, +7, +20, +10 (from the Schedule), then +7, +15, +30 (assumed).
 
-### Excel view and styled export: what differs from Amber's file
+### Styled .xlsx export: what differs from Amber's file
 - Layout, column widths, row heights, merges, fonts, fills, borders, alignment and the conditional format come from Amber's workbook via `scripts/extract-amber-layout.ts` (outputs gitignored). Without them the app uses a plain layout built from the template, without pictures.
-- Pictures: Amber uses Excel 365 "picture in cell" (rich values). The export writes them as drawing anchors over column C instead (older Excel and LibreOffice can't read rich values); in the app they render inside the cell.
+- Pictures: Amber uses Excel 365 "picture in cell" (rich values). The export writes them as drawing anchors over column C instead (older Excel and LibreOffice can't read rich values); in the app they show beside each category in the spec sheet.
 - Theme fonts and theme colours are written as their resolved names / RGB values, so a theme change in Excel won't restyle them.
 - The Change Point and New Part lists (B123:D128, B129:D134) have no columns for the new fields in Amber's sheet; the export writes one entry per row and grows the block past six rows (formulas are kept only where rows did not shift).
 - Not reproduced: data-validation dropdowns, print setup, comments, and per-character rich text inside a cell.

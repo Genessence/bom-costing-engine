@@ -1,4 +1,4 @@
-/* Change Point List and New Part List as editable grids. Shared by the Excel view (rows 123–134) and Form view. */
+/* Change Point List and New Part List as editable grids. Shown in the base-model block of the spec sheet (Amber rows 123–134). */
 import { ListGrid, type ListCol } from '../../components/sheet/ListGrid';
 import type { quote } from '../../domain/engine';
 import { fmt } from '../../domain/format';

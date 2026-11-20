@@ -55,7 +55,7 @@ function toSpec(r: SpecRowDef, raw: Cell, out: Spec) {
   out[r.k] = v;
 }
 
-/** Reports, for each sheet row, the spec keys its value cell holds (used by the Excel view to tie cells to fields). */
+/** Reports, for each sheet row, the spec keys its value cell holds (used by the layout to tie sheet rows to fields). */
 export type RowCallback = (rowIndex: number, keys: string[], mode: 'main' | 'internal' | 'changes' | 'parts') => void;
 
 export function parseAmberSheet(rows: Rows, onRow?: RowCallback): ParsedSheet {

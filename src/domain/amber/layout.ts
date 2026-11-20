@@ -4,7 +4,7 @@
    layout is built from the spec template, so the app and the tests still run.
 
    Each value cell in column E is tied to spec fields with the same label matching the importer uses
-   (parseAmberSheet), so the Excel view, import and export agree on which row is which field. */
+   (parseAmberSheet), so the spec sheet form, import and export agree on which row is which field. */
 import { exportAmberSheet, parseAmberSheet, type Cell, type Rows } from '../amberXlsx';
 import { rowDef } from '../engine';
 import type { Spec } from '../types';
