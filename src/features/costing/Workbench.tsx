@@ -154,7 +154,7 @@ function Bench({ x }: { x: Request }) {
       // The server rebuilds the input from the stored request (plus the feature toggles), re-prices it and freezes
       // the rates, LPP and feature prices it used; the total sent here is only checked against its own.
       const v = await api.saveVersion(x.id, {
-        input, snap, lpp: ctx.lpp, features: { ...ctx.features }, priceMode: w.priceMode, total: c.total, material: c.material,
+        input, snap, lpp: ctx.lpp, features: { ...ctx.features }, priceMode: w.priceMode, total: c.total, material: c.material, prQuarter: ctx.prQuarter,
         source: mode === 'aicm' ? 'AICM' : 'Manual', basis: mode === 'aicm' ? 'Q3-2026' : 'Manual', note,
       });
       await refresh('requests', 'versions', 'audit');
@@ -225,7 +225,7 @@ function Bench({ x }: { x: Request }) {
                     <td className="muted">{r.from}</td><td>{r.to}</td>
                     <td className="r">{r.auto
                       ? <span className={'num ' + (r.effect > 0 ? 'diff-up' : r.effect < 0 ? 'diff-dn' : '')}>{r.effect >= 0 ? '+' : '−'}{fmt.inr(Math.abs(r.effect))}</span>
-                      : <CpCell r={r} lib={data.cpLib} onCommit={(v) => setCp(r.id, v)} />}</td>
+                      : <CpCell r={r} reqId={x.id} lib={data.cpLib} onCommit={(v) => setCp(r.id, v)} />}</td>
                   </tr>
                 ))}
                 {!c.changeRows.length ? <tr><td colSpan={4} className="small muted">{base ? 'Same as the base model.' : 'No base model, so no change points.'}</td></tr> : null}
@@ -365,14 +365,14 @@ function Bench({ x }: { x: Request }) {
 
 const sgn = (v: number) => (v < 0 ? '−' : '') + fmt.inr(Math.abs(v));
 /* A manual change point's cost, pre-filled from the change point price library with its quarter and history. */
-function CpCell({ r, lib, onCommit }: { r: { id: string; label: string; from: string; to: string; priced: boolean; effect: number }; lib: import('../../domain/cpLibrary').CpPrice[]; onCommit(v: string): Promise<string | null> }) {
-  const lp = lastPrice(lib.filter((e) => e.rm !== r.id || e.approved), r);
+function CpCell({ r, reqId, lib, onCommit }: { reqId: string; r: { id: string; label: string; from: string; to: string; priced: boolean; effect: number }; lib: import('../../domain/cpLibrary').CpPrice[]; onCommit(v: string): Promise<string | null> }) {
+  const lp = lastPrice(lib.filter((e) => e.rm !== reqId || e.approved), r);
   const hist = historyFor(lib, r);
   return (
     <span className="cp-cell">
       <MoneyCell key={r.id + ':' + (r.priced ? r.effect : '') + ':' + (lp?.id ?? '')} id={'cp-' + r.id} label={'Cost effect for ' + (r.label || 'change point')}
         value={r.priced ? Math.round(r.effect) : null} suggest={!r.priced && lp ? lp.price : null} onCommit={onCommit} />
-      {lp ? <span className={'small ' + (lp.stale ? 'warn-t' : 'muted')}>{r.priced ? 'Last' : 'Pre-filled from'} {sgn(lp.price)}, {lp.quarter}{lp.approved ? '' : ' (not yet sent)'}{lp.stale ? ': more than a quarter old, check it' : ''}</span>
+      {lp ? <span className={'small ' + (lp.stale ? 'warn-t' : 'muted')}>{r.priced ? 'Last' : 'Suggested from library:'} {sgn(lp.price)}, {lp.quarter}{lp.approved ? '' : ' (not yet sent)'}{lp.stale ? ': more than a quarter old, check it' : ''}</span>
         : <span className="small muted">No price in the library yet</span>}
       {hist.length ? (
         <details className="pop"><summary className="small">History ({hist.length})</summary>
@@ -391,7 +391,7 @@ function MoneyCell({ id, label, value, placeholder, autoFocus, suggest, onCommit
   onCommit(raw: string): Promise<string | null>; onCancel?(): void;
 }) {
   const saved = value == null ? '' : String(value);
-  const init = value == null && suggest != null ? String(Math.round(suggest)) : saved;
+  const init = saved;
   const [v, setV] = useState(init);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -404,11 +404,15 @@ function MoneyCell({ id, label, value, placeholder, autoFocus, suggest, onCommit
   };
   return (
     <span className="money-cell">
-      <input id={id} className="cell num" value={v} inputMode="decimal" aria-label={label} placeholder={placeholder ?? '₹ to enter'} autoFocus={autoFocus}
-        aria-invalid={err ? true : undefined} aria-describedby={err ? id + '-err' : undefined} aria-busy={busy} readOnly={busy}
+      <input id={id} className={'cell num' + (value == null && suggest != null ? ' suggested' : '')} value={v} inputMode="decimal" aria-label={label}
+        placeholder={value == null && suggest != null ? 'Last ' + (suggest < 0 ? '−' : '') + '₹' + Math.abs(Math.round(suggest)).toLocaleString('en-IN') : placeholder ?? '₹ to enter'} autoFocus={autoFocus}
+        aria-invalid={err ? true : undefined} aria-describedby={[err ? id + '-err' : '', value == null && suggest != null ? id + '-hint' : ''].filter(Boolean).join(' ') || undefined} aria-busy={busy} readOnly={busy}
         onChange={(e) => { setV(e.target.value); setErr(null); }} onBlur={() => void commit()}
         onKeyDown={(e) => { if (e.key === 'Enter') void commit(); if (e.key === 'Escape') { setV(init); setErr(null); onCancel?.(); } }} />
-      {value == null && suggest != null ? <span className="sr-only">Pre-filled with the last library price; press Enter to keep it</span> : null}
+      {value == null && suggest != null ? <>
+        <span id={id + '-hint'} className="sr-only">Last library price shown as a suggestion; nothing is saved until you type a price or choose Use last price</span>
+        <button type="button" className="btn sm" onClick={async () => { setBusy(true); setErr(await onCommit(String(Math.round(suggest)))); setBusy(false); }} disabled={busy}>Use last price</button>
+      </> : null}
       {err ? <span id={id + '-err'} className="small warn-t" role="alert">{err}</span> : null}
     </span>
   );

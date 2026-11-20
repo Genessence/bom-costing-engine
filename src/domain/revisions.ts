@@ -1,5 +1,6 @@
 /* Spec revisions: what changed between two submitted versions of a model's spec, and the live changes a KAM
    sees highlighted (saved edits since the last revision). Pure functions. */
+import { cpKey } from './cpLibrary';
 import { ALL_ROWS, INTERNAL_KEYS, specLabel } from './engine';
 import type { ChangePoint, NewPart, Request, Revision, Spec } from './types';
 
@@ -18,7 +19,6 @@ export function snapshot(r: Pick<Request, 'spec' | 'changes' | 'parts'>, n: numb
   };
 }
 
-const cpKey = (c: ChangePoint) => [c.label, c.from, c.to].map((s) => s.trim().toLowerCase()).join('|');
 const npKey = (p: NewPart) => p.id;
 
 export function diffSpecFields(a: Spec, b: Spec): FieldDiff[] {

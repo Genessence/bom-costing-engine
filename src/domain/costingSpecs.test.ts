@@ -14,12 +14,20 @@ describe('Costing Specifications shorthand', () => {
     expect(auto.iFan).toBe('TBD blades, TBD');
   });
   it('for the 22K matches Amber\'s rows 106–119 except the 0.21 / 0.24 wall thickness', () => {
-    const differ = CS_KEYS.filter((k) => !sameContent(auto[k], amber[k] ?? ''));
+    const differ = CS_KEYS.filter((k) => !sameContent(auto[k], amber[k] ?? '', k));
     expect(differ).toEqual(['iEva', 'iCond']);
     // and the only difference in those two is the wall (IGT) value
     const noWall = (x: string) => x.replace(/[\d.]*\s*TBD\s*IGT|[\d.]+\s*IGT/i, 'IGT');
-    expect(sameContent(noWall(auto.iEva), noWall(amber.iEva))).toBe(true);
-    expect(sameContent(noWall(auto.iCond), noWall(amber.iCond))).toBe(true);
+    expect(sameContent(noWall(auto.iEva), noWall(amber.iEva), 'iEva')).toBe(true);
+    expect(sameContent(noWall(auto.iCond), noWall(amber.iCond), 'iCond')).toBe(true);
+  });
+  it('a partial TBD, swapped fields or a dropped field are real differences', () => {
+    expect(sameContent('3R, 9.52mm, 30HP, 17FPI, TBD IGT, 1200mm', auto.iCond, 'iCond')).toBe(false);
+    expect(sameContent('1/4", 5/8"', '5/8", 1/4"', 'iSvc')).toBe(false);
+    expect(sameContent('2R, 7mm, 19FPI, 0.21IGT, 902mm', auto.iEva, 'iEva')).toBe(false);
+    expect(sameContent('R32', 'R32 – 950 gm', 'iRf')).toBe(false);
+    expect(sameContent('Welling-  BLDC ZKSP-165-8-1', 'WELLING ZKSP-165-8-1', 'iOfm')).toBe(true);
+    expect(sameContent('Details (No of Blades, Part Code)', 'TBD blades, TBD', 'iFan')).toBe(true);
   });
   it('flags overrides, the wall mismatch and TBD placeholders', () => {
     const rows = costingSpecRows(amber);

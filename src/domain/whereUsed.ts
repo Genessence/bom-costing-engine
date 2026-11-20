@@ -13,10 +13,14 @@ export function usersOf(pc: string, requests: Request[]): PartUser[] {
     const qty = slots.filter((s) => sp[SLOT_KEY[s]] === pc).length + m.parts.filter((p) => p.pc === pc).reduce((a, p) => a + (p.qty ?? 1), 0);
     if (qty) out.push({ model: m.id, code: m.code, name: m.name, qty, volume: volumeOf(m.id), source: 'model', ref: m.id });
   });
+  // One volume per model: an open request only adds a row when its model's own BOM doesn't already use the part
+  // (and only once per model), so the forecast volume is never counted twice.
+  const counted = new Set(out.map((u) => u.model));
   requests.filter((r) => r.status !== 'SENT').forEach((r) => {
+    if (counted.has(r.model)) return;
     const m = MODELS.find((x) => x.id === r.model);
     const qty = slots.filter((s) => r.spec[SLOT_KEY[s]] === pc).length + r.parts.filter((p) => p.pc === pc).reduce((a, p) => a + p.qty, 0);
-    if (qty) out.push({ model: r.model, code: m?.code ?? r.model, name: r.id + (m ? ', ' + m.name : ''), qty, volume: volumeOf(r.model), source: 'request', ref: r.id });
+    if (qty) { counted.add(r.model); out.push({ model: r.model, code: m?.code ?? r.model, name: r.id + (m ? ', ' + m.name : ''), qty, volume: volumeOf(r.model), source: 'request', ref: r.id }); }
   });
   return out;
 }

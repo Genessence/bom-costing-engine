@@ -3,13 +3,14 @@ import { createMockClient } from './mockClient';
 import { freshDB } from './db';
 import { inspector } from '../inspector';
 import { ApiError } from '../client';
-import { INTERNAL_KEYS, modelInput, quote } from '../../domain/engine';
+import { INTERNAL_KEYS, modelInput, quote, splitChange } from '../../domain/engine';
 import { FEATURE_PRICES, MODELS, SAP_LPP } from '../../domain/seed';
 import { moveMilestone } from '../../domain/timeline';
 import { quarterOf } from '../../domain/cpLibrary';
-import { spikeFor, spikes } from '../../domain/pr';
+import { ratesFor, spikeFor, spikes } from '../../domain/pr';
 import { autoCostingSpecs, costingSpecRows } from '../../domain/costingSpecs';
 
+const PR_NOW = ratesFor(freshDB().prLines.filter((l) => l.pc.startsWith('CMP-')));
 const mk = () => createMockClient({ db: freshDB(), persist: false, latency: () => 0 });
 const vl = MODELS.find((m) => m.id === 'M-VL18')!;
 
@@ -44,7 +45,7 @@ describe('mock API', () => {
     await api.login('ritika');
     const r = (await api.requests()).find((x) => x.id === 'REQ-2611-024-M1')!;
     expect(r.spec.iEva).toBeUndefined();
-    expect(r.ref).toEqual({ evWall: 0.24, cdWall: 0.24 });
+    expect(r.ref).toEqual({ evMismatch: true, cdMismatch: false }) // flags only: never the internal wall values;
     const dk = (await api.requests()).find((x) => x.id === 'REQ-2611-014-M1')!;
     expect(dk.changes[0]).not.toHaveProperty('cost');
     await api.login('vivek');
@@ -116,14 +117,14 @@ describe('mock API', () => {
     expect((await api.startCosting(r.id, 'AICM')).status).toBe('COSTING');
     const cur = (await api.requests()).find((x) => x.id === r.id)!;
     const snap = freshDB().manual;
-    const want = quote({ spec: cur.spec, changes: cur.changes, parts: cur.parts }, { snap, lpp: SAP_LPP, features: FEATURE_PRICES });
+    const want = quote({ spec: cur.spec, changes: cur.changes, parts: cur.parts }, { snap, lpp: SAP_LPP, features: FEATURE_PRICES, pr: PR_NOW });
     const payload = { input: modelInput(vl), snap, lpp: {}, features: FEATURE_PRICES, priceMode: 'lpp' as const, material: 1, source: 'AICM' as const, basis: 'Q3-2026', note: '' };
     await expect(api.saveVersion(r.id, { ...payload, total: 1 })).rejects.toMatchObject({ status: 409 });
     const v = await api.saveVersion(r.id, { ...payload, total: want.total });
     expect(v.v).toBe(4);
     expect(v.total).toBeCloseTo(want.total, 6);
     // A frozen version reproduces its own total from what it stored.
-    expect(quote(v.input, { snap: v.snap, lpp: v.lpp, features: v.features }, { priceMode: v.priceMode }).total).toBeCloseTo(v.total, 6);
+    expect(quote(v.input, { snap: v.snap, lpp: v.lpp, features: v.features, pr: v.pr }, { priceMode: v.priceMode }).total).toBeCloseTo(v.total, 6);
     await expect(api.sendMail(v.id, { to: ['not-an-email'], cc: [] })).rejects.toMatchObject({ status: 400 });
     await expect(api.sendMail(v.id, { to: [], cc: ['a@b.co'] })).rejects.toMatchObject({ status: 400 });
     expect((await api.sendMail(v.id, { to: ['buyer@voltas.example', 'Head@Voltas.example'], cc: ['kam@amber.example'] })).status).toBe('SENT');
@@ -134,6 +135,7 @@ describe('mock API', () => {
     await api.login('rahul');
     const seenByKam = (await api.outbox())[0];
     expect(seenByKam.body).not.toMatch(/₹/);
+    expect(JSON.stringify([seenByKam.to, seenByKam.cc])).not.toMatch(/voltas|amber\.example/);
     expect((await api.requests()).find((x) => x.id === r.id)?.status).toBe('SENT');
   });
 
@@ -181,7 +183,7 @@ describe('mock API', () => {
     await api.login('vivek');
     const cur = (await api.startCosting(r.id, 'AICM'));
     const snap = freshDB().manual;
-    const q = quote({ spec: cur.spec, changes: cur.changes, parts: cur.parts }, { snap, lpp: SAP_LPP, features: FEATURE_PRICES });
+    const q = quote({ spec: cur.spec, changes: cur.changes, parts: cur.parts }, { snap, lpp: SAP_LPP, features: FEATURE_PRICES, pr: PR_NOW });
     const est = q.partRows.find((p) => p.id === 'n2')!;
     expect(est.source).toBe('estimate');
     expect(est.cost).toBeGreaterThan(0);
@@ -198,8 +200,34 @@ describe('mock API', () => {
     expect(JSON.stringify(hits)).not.toMatch(/lpp|price|₹/i);
     expect(JSON.stringify(await api.getItem('ITM-500411'))).not.toMatch(/lpp|price/i);
     await expect(api.getItem('NOPE')).rejects.toMatchObject({ status: 404 });
-    const r = await api.recheckParts('REQ-2611-014-M1');
-    expect(r.parts.every((p) => p.match === 'code' && !('price' in p))).toBe(true);
+    await expect(api.recheckParts('REQ-2611-017-M1')).rejects.toMatchObject({ status: 403 });
+    await api.login('vivek');
+    await expect(api.recheckParts('REQ-2611-014-M1')).rejects.toMatchObject({ status: 403 }); // SENT: locked
+    const r = await api.recheckParts('REQ-2611-017-M1');
+    expect(r.parts.length).toBeGreaterThan(0);
+  });
+
+  it('remarks only from people on the request; notes, outbox recipients and scenario audit stay with Costing', async () => {
+    const api = mk();
+    await api.login('deepa'); // another team's head
+    await expect(api.addRemark('REQ-2611-017-M1', { text: 'hi' })).rejects.toMatchObject({ status: 403 });
+    await api.login('ritika'); // not the assignee
+    await expect(api.addRemark('REQ-2611-017-M1', { text: 'hi' })).rejects.toMatchObject({ status: 403 });
+    await api.login('sana');
+    expect((await api.addRemark('REQ-2611-017-M1', { text: 'Checked' })).remarks.at(-1)!.who).toBe('sana');
+    await api.login('vivek');
+    await api.saveScenario({ name: 'Copper ₹1,700', pct: { CU: 5, AL: 0, FX: 0, ST: 0, PL: 0, CP: 0, RF: 0 }, models: ['M-VL18'] });
+    await expect(api.saveScenario({ name: 'x', pct: { CU: 500, AL: 0, FX: 0, ST: 0, PL: 0, CP: 0, RF: 0 }, models: ['M-VL18'] })).rejects.toMatchObject({ status: 400 });
+    const v = (await api.versions()).find((x) => x.status === 'SENT')!;
+    for (const who of ['rahul', 'mahendra', 'sana']) {
+      await api.login(who);
+      const r = (await api.requests()).find((x) => x.id === 'REQ-2611-017-M1')!;
+      expect(r.note).not.toMatch(/21,500|₹/);
+      expect(JSON.stringify(r.ref)).not.toMatch(/\d\.\d/);
+      expect((await api.audit()).some((a) => /₹/.test(a.a + a.obj))).toBe(false);
+      for (const m of (await api.outbox()).filter((x) => x.kind === 'quote')) expect(JSON.stringify(m)).not.toMatch(/@(?!ambergroupindia)/);
+    }
+    expect(v).toBeTruthy();
   });
 
   it('each submit makes a revision, emails the KAM and notifies the head and Costing with change points only', async () => {
@@ -269,7 +297,7 @@ describe('mock API', () => {
     expect(lib.at(-1)).toMatchObject({ price: -215, quarter: 'Q4 2026', approved: false, rm: r.id, by: 'vivek' });
     const cur = (await api.requests()).find((x) => x.id === r.id)!;
     const snap = freshDB().manual;
-    const q = quote({ spec: cur.spec, changes: cur.changes, parts: cur.parts }, { snap, lpp: SAP_LPP, features: FEATURE_PRICES });
+    const q = quote({ spec: cur.spec, changes: cur.changes, parts: cur.parts }, { snap, lpp: SAP_LPP, features: FEATURE_PRICES, pr: PR_NOW });
     const v = await api.saveVersion(r.id, { input: { spec: cur.spec, changes: cur.changes, parts: cur.parts }, snap, lpp: {}, features: FEATURE_PRICES, priceMode: 'lpp', total: q.total, material: q.material, source: 'AICM', basis: 'Q3-2026', note: '' });
     await api.sendMail(v.id, { to: ['buyer@voltas.example'], cc: [] });
     expect((await api.cpLibrary()).at(-1)!.approved).toBe(true);
@@ -288,7 +316,11 @@ describe('mock API', () => {
     expect(spikes(seeded).filter((x) => x.dir).map((x) => [x.pc, x.dir])).toEqual([['OFM-WEL-165', 'up'], ['PCB-MGM-I330', 'down']]);
     await expect(api.addPrLine({ pc: 'OFM-WEL-120', vendor: 'Welling', date: '20-11-2026', qty: 1, rate: 900 })).rejects.toMatchObject({ status: 400 });
     await expect(api.addPrLine({ pc: 'OFM-WEL-120', vendor: 'Welling', date: '2026-11-20', qty: 1, rate: -5 })).rejects.toMatchObject({ status: 400 });
-    await api.addPrLine({ pc: 'OFM-WEL-120', vendor: 'Welling', date: '2026-11-20', qty: 1000, rate: 930 });
+    await expect(api.addPrLine({ pc: 'OFM-WEL-120', vendor: 'Welling', date: '2026-13-40', qty: 1, rate: 900 })).rejects.toMatchObject({ status: 400 });
+    await expect(api.addPrLine({ pc: 'OFM-WEL-120', vendor: 'Welling', date: '2027-01-05', qty: 1, rate: 900 })).rejects.toMatchObject({ status: 400 });
+    await api.addPrLine({ pc: 'OFM-WEL-120', vendor: 'Welling', date: '2026-11-11', qty: 1000, rate: 930, test: true });
+    expect(await api.removeTestPrLines()).toBe(1);
+    await api.addPrLine({ pc: 'OFM-WEL-120', vendor: 'Welling', date: '2026-11-11', qty: 1000, rate: 930 });
     const s = spikeFor(await api.prLines(), 'OFM-WEL-120')!;
     expect(s.dir).toBe('up');
     await api.login('rahul');
@@ -349,6 +381,27 @@ describe('mock API', () => {
       INTERNAL_KEYS.forEach((k) => expect(r.spec).not.toHaveProperty(k));
       expect(r.specLog.some((l) => INTERNAL_KEYS.includes(l.k))).toBe(false);
     }
+  });
+
+  it('a version priced at an older PR quarter saves and freezes that quarter; rate/scope split counts the PR move as rate', async () => {
+    const api = mk();
+    await api.login('vivek');
+    const r = (await api.requests()).find((x) => x.id === 'REQ-2611-017-M1')!;
+    const snap = freshDB().manual;
+    const lines = freshDB().prLines.filter((l) => l.pc.startsWith('CMP-'));
+    const old = ratesFor(lines, 'Q4 2025');
+    const input = { spec: r.spec, changes: r.changes, parts: r.parts };
+    const q = quote(input, { snap, lpp: SAP_LPP, features: FEATURE_PRICES, pr: old });
+    const base = { input, snap, lpp: {}, features: FEATURE_PRICES, priceMode: 'lpp' as const, material: q.material, source: 'AICM' as const, basis: 'Q3-2026', note: '' };
+    await expect(api.saveVersion(r.id, { ...base, total: q.total, prQuarter: 'Q9 2030' })).rejects.toMatchObject({ status: 400 });
+    const v = await api.saveVersion(r.id, { ...base, total: q.total, prQuarter: 'Q4 2025' });
+    expect(v).toMatchObject({ prQuarter: 'Q4 2025' });
+    expect(v.total).toBeCloseTo(q.total, 6);
+    const now = quote(input, { snap, lpp: SAP_LPP, features: FEATURE_PRICES, pr: PR_NOW });
+    const split = splitChange(v, { snap, total: now.total, pr: PR_NOW });
+    expect(split.scope).toBeCloseTo(0, 6);
+    expect(split.rate).toBeCloseTo(now.total - v.total, 6);
+    expect(split.rate).toBeGreaterThan(0);
   });
 
   it('a lead cannot approve the seeded 22K 5S INV while required fields are blank or a TBD has no owner', async () => {

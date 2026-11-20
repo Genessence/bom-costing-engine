@@ -15,7 +15,7 @@ import {
   ALL_ROWS, computedValue, INTERNAL_KEYS, internalSummary, isTbd, partFill, quote, rowDef, rowVisible, specLabel, validateSpec, type SpecRowDef,
 } from '../../domain/engine';
 import { fmt } from '../../domain/format';
-import { canEditSpec, seesCosts } from '../../domain/permissions';
+import { canEditSpec, canRecheck, canRemark, seesCosts } from '../../domain/permissions';
 import { BASE_MODELS, ENGINEERS, MODELS, PART_SLOT_NAME, PEOPLE, ROLES, SPEC_TEMPLATE } from '../../domain/seed';
 import type { ApprovedPart, ChangePoint, NewPart, Request, Spec, SpecSectionDef, TbdMeta } from '../../domain/types';
 import { readAmberFile } from '../../lib/xlsxIo';
@@ -111,7 +111,7 @@ function Sheet({ x }: { x: Request }) {
   }, [x, editable]);
   const nLive = editable ? 0 : Object.keys(liveChanges(x)).length;
   // Re-check the saved New Part List against SAP whenever the spec opens (the item master may have new codes).
-  useEffect(() => { if (x.parts.length) void recheck(true); }, [x.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (x.parts.length && canRecheck(u, x)) void recheck(true); }, [x.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const spec: Spec = useMemo(() => {
     const s = { ...x.spec, ...draft, ...internal };
@@ -290,7 +290,8 @@ function Sheet({ x }: { x: Request }) {
         {n ? <button className="btn sm primary" onClick={save} disabled={!!busy}>Save</button> : null}
         {nInternal ? <button className="btn sm primary" onClick={saveInternal} disabled={!!busy}>Save summary</button> : null}
         <button className="btn sm ghost" onClick={() => { resetDrafts(); setInternal({}); }}>Discard</button></div> : null}
-      <div className={'grid g-main spec-layout ' + (view === 'excel' ? 'xlview' : '')}>
+      <div className={'grid g-main spec-layout ' + (view === 'excel' ? 'xlview' : '')}
+        onFocusCapture={(e) => { if (view !== 'form') return; const m = (e.target as HTMLElement).id?.match(/^spec-(.+)$/); if (m && rowDef(m[1])) setSelKey(m[1]); }}>
         <div className="panel"><div className="panel-b">
           <div className="view-tabs row-x" role="tablist" aria-label="Spec view">
             <div className="seg">
@@ -309,12 +310,12 @@ function Sheet({ x }: { x: Request }) {
               warn={Object.fromEntries(check.warnings.map((w) => [w.k, w.msg]))}
               onEdit={onCellEdit} marks={marks} onSelect={(ks) => setSelKey(ks.find((k) => k !== 'evWall' && k !== 'cdWall') ?? null)}
               changes={<ChangeGrid rows={live.changeRows} list={curChanges} editable={editable} costs={costs} onChange={setChanges} />}
-              newParts={<PartGrid rows={live.partRows} list={curParts} editable={editable} costs={costs} onChange={setParts} onRecheck={parts ? undefined : () => void recheck()} checking={checking} />} />
+              newParts={<PartGrid rows={live.partRows} list={curParts} editable={editable} costs={costs} onChange={setParts} onRecheck={parts || !canRecheck(u, x) ? undefined : () => void recheck()} checking={checking} />} />
           </>) : sections.map((sec) => {
             if (sec.kind === 'pictures') return <Pictures key={sec.id} x={x} editable={editable} onChange={onPicture} />;
             if (sec.kind === 'base') {
               return <BaseSection key={sec.id} sec={sec} spec={spec} editable={editable} costs={costs} draft={draft} edit={edit}
-                rows={live.changeRows} partRows={live.partRows} changes={curChanges} parts={curParts} setChanges={setChanges} setParts={setParts} onRecheck={parts ? undefined : () => void recheck()} checking={checking} />;
+                rows={live.changeRows} partRows={live.partRows} changes={curChanges} parts={curParts} setChanges={setChanges} setParts={setParts} onRecheck={parts || !canRecheck(u, x) ? undefined : () => void recheck()} checking={checking} />;
             }
             const rs = sec.rows.filter((r) => rowVisible(r, spec) || !!(spec[r.k] ?? '').trim());
             if (!rs.length) return null;
@@ -380,7 +381,7 @@ function Sheet({ x }: { x: Request }) {
               </div>) : null; })() : null}
           </div></div>
           {nLive ? <div className="note" role="status"><b>{nLive} field{nLive > 1 ? 's' : ''} changed since {x.revisions.length ? 'Rev ' + x.revisions[x.revisions.length - 1].n : 'the request was logged'}.</b> Highlighted in yellow; hover a cell for from → to, who and when. Updates live.</div> : null}
-          <RemarksPanel x={x} selKey={selKey} canPost={role !== 'admin'} costing={costs} onJump={(k) => jump(k)}
+          <RemarksPanel x={x} selKey={selKey} canPost={canRemark(u, x)} costing={costs} onJump={(k) => jump(k)}
             onPosted={(r) => patch({ requests: data.requests.map((q) => (q.id === r.id ? r : q)) })} />
           <RevisionsPanel x={x} />
           <WhatChangedPanel x={x} onJump={(k) => jump(k)} />

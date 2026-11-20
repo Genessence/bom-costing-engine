@@ -8,6 +8,7 @@ import { fmt } from '../../domain/format';
 import { MODELS, STATUS } from '../../domain/seed';
 import type { ApprovedSpec, BrandSummary } from '../../domain/types';
 import { useUser } from '../../state/session';
+import { canRemark } from '../../domain/permissions';
 import { useLoad } from '../../state/useLoad';
 import { RemarksPanel, RevisionsPanel } from '../spec/SpecSide';
 
@@ -81,15 +82,15 @@ function ModelSpecs({ brand, modelId }: { brand: string; modelId: string }) {
               const r = s.request;
               return (
                 <div key={s.rm} className="panel">
-                  <button className="panel-h spec-acc" aria-expanded={isOpen} aria-controls={'acc-' + s.rm} onClick={() => setOpen(isOpen ? null : s.rm)}>
-                    <h3>{s.group}{i === 0 ? <span className="chip dark" style={{ marginLeft: 8 }}>Latest</span> : null}</h3>
+                  <h3 className="acc-h"><button className="panel-h spec-acc" aria-expanded={isOpen} aria-controls={'acc-' + s.rm} onClick={() => setOpen(isOpen ? null : s.rm)}>
+                    <b>{s.group}</b>{i === 0 ? <span className="chip dark">Latest</span> : null}
                     <span className="small muted">Approved {s.approvedOn.slice(0, 10)} by {person(s.approvedBy).name}{s.engineer ? ', spec by ' + person(s.engineer).name : ''}</span>
                     <span className="spacer"></span>
                     <span className="chip">Rev {r.revisions.length}</span>
                     <span className="chip">{STATUS[s.status].label}</span>
                     {costing && s.quote ? <span className="chip warn">v{s.quote.v} {fmt.inr(s.quote.total)}</span> : null}
                     <span aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
-                  </button>
+                  </button></h3>
                   {isOpen ? (
                     <div className="panel-b" id={'acc-' + s.rm}>
                       <div className="row-x" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
@@ -99,7 +100,7 @@ function ModelSpecs({ brand, modelId }: { brand: string; modelId: string }) {
                       </div>
                       <div className="grid g2" style={{ alignItems: 'start' }}>
                         <RevisionsPanel x={r} />
-                        <RemarksPanel x={r} selKey={null} canPost costing={costing} onJump={(k) => nav('/spec/' + s.rm + '?from=brands&cell=' + encodeURIComponent(k))}
+                        <RemarksPanel x={r} selKey={undefined} canPost={canRemark(u, r)} costing={costing} onJump={(k) => nav('/spec/' + s.rm + '?from=brands&cell=' + encodeURIComponent(k))}
                           onPosted={(nr) => setSpecs((l) => l.map((q) => (q.rm === nr.id ? { ...q, request: nr } : q)))} />
                       </div>
                     </div>

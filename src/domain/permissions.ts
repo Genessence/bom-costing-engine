@@ -52,3 +52,9 @@ export function queueFor(user: Person, r: Request): boolean {
 
 /** A head acts only on requests routed to them (allocate, approve, return). */
 export const isHeadOf = (user: Person, r: Request): boolean => user.role === 'lead' && r.lead === user.id;
+
+/** Who may post a remark on a request: Costing, its R&D head, its engineer, or the KAM who logged it. */
+export const canRemark = (u: Person, r: Request): boolean =>
+  u.role === 'costing' || isHeadOf(u, r) || (u.role === 'rnd' && r.assignee === u.id) || (u.role === 'kam' && r.kam === u.id);
+/** Who may re-run the SAP match on the New Part List: the engineer while editing, or Costing before the quote is sent. */
+export const canRecheck = (u: Person, r: Request): boolean => (u.role === 'costing' && r.status !== 'SENT') || canEditSpec(u, r);

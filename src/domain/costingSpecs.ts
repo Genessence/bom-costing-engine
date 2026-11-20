@@ -52,12 +52,27 @@ export function autoCostingSpecs(s: Spec): Record<CsKey, string> {
 }
 
 const tokens = (x: string) => new Set(x.toLowerCase().replace(/["”]/g, ' in ').split(/[^a-z0-9./]+/).filter((t) => t && t !== 'bldc' && t !== 'in'));
-/** Same content: one side's words are all in the other (Amber's shorthand often drops words or adds "BLDC"). */
-export function sameContent(a: string, b: string): boolean {
-  if (isPlaceholder(a) && isPlaceholder(b)) return true;
-  const A = tokens(a), B = tokens(b);
-  const sub = (x: Set<string>, y: Set<string>) => [...x].every((t) => y.has(t));
-  return A.size > 0 && B.size > 0 && (sub(A, B) || sub(B, A));
+const sub = (x: Set<string>, y: Set<string>) => [...x].every((t) => y.has(t));
+const looseSame = (a: string, b: string) => { const A = tokens(a), B = tokens(b); return A.size > 0 && B.size > 0 && (sub(A, B) || sub(B, A)); };
+/** Pure placeholder: blank, "TBD", "TBC" or Amber's "Details (…)" hint. */
+const purePlaceholder = (x: string) => /^\s*$|^\s*(TBD|TBC)\s*$|^\s*details\s*\(/i.test(x);
+const fields = (k: string | undefined, x: string) => (k === 'iRf' ? [x.replace(/^\s*R-?32\s*[-–]?\s*/i, '')] : x.split(','));
+const allTbd = (k: string | undefined, x: string) => fields(k, x).every((f) => !f.trim() || /\b(TBD|TBC)\b/i.test(f));
+/** Rows written as comma fields, compared position by position. Free-text rows (motors, controller…) compare by words. */
+const STRUCTURED = new Set(['iEva', 'iCond', 'iSvc', 'iRf', 'iFan']);
+/**
+ * Same content as the generated shorthand. Structured rows must have the same number of fields and each field the
+ * same words (order of fields matters, so swapped valve sizes or a dropped field differ). Free-text rows tolerate
+ * Amber's habit of dropping words or adding "BLDC". Two placeholders (or all-TBD rows) count as the same.
+ */
+export function sameContent(a: string, b: string, k?: string): boolean {
+  const ph = (x: string) => purePlaceholder(x) || (k ? STRUCTURED.has(k) && allTbd(k, x) : false);
+  if (ph(a) && ph(b)) return true;
+  if (k && STRUCTURED.has(k)) {
+    const A = fields(k, a), B = fields(k, b);
+    return A.length === B.length && A.every((f, i) => { const x = tokens(f), y = tokens(B[i]); return x.size === y.size ? sub(x, y) : (x.size > 0 && y.size > 0 && (sub(x, y) || sub(y, x)) && k === 'iRf'); });
+  }
+  return looseSame(a, b);
 }
 const wallOf = (x: string) => x.match(/([\d.]+)\s*IGT/i)?.[1];
 
@@ -69,7 +84,7 @@ export function costingSpecRows(s: Spec): CsRow[] {
   return CS_KEYS.map((k) => {
     const stored = v(s, k);
     const value = stored || auto[k];
-    const overridden = !!stored && !sameContent(stored, auto[k]);
+    const overridden = !!stored && !sameContent(stored, auto[k], k);
     let mismatch: string | undefined;
     if (k === 'iEva' || k === 'iCond') {
       const specWall = v(s, k === 'iEva' ? 'evWall' : 'cdWall'), w = wallOf(value);

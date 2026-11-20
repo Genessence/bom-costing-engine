@@ -13,6 +13,10 @@ describe('change point price library', () => {
     expect(historyFor(lib, c).map((x) => x.id)).toEqual(['3', '2', '1']);
     expect(lastPrice(lib, c)).toMatchObject({ id: '2', price: -205, quarter: 'Q3 2026', age: 1, stale: false });
   });
+  it('on the same date the entry made later wins, whatever its id', () => {
+    const lib = [e('CPL-99999', '2026-11-11', -200, true), e('CPL-100000', '2026-11-11', -215, true)];
+    expect(lastPrice(lib, { label: 'Front panel', from: 'Generic', to: 'Brand' })!.price).toBe(-215);
+  });
   it('warns when the price is more than one quarter old', () => {
     expect(lastPrice([e('1', '2026-04-10', -190, true)], { label: 'Front panel', from: 'Generic', to: 'Brand' })).toMatchObject({ quarter: 'Q2 2026', age: 2, stale: true });
     expect(lastPrice([], { label: 'x', from: '', to: '' })).toBeNull();

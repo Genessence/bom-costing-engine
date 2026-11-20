@@ -10,6 +10,7 @@ export function Bell() {
   const { data, patch } = useSession();
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
+  const [msg, setMsg] = useState('');
   const box = useRef<HTMLDivElement>(null);
   const unread = data.notifs.filter((n) => !n.read).length;
 
@@ -23,6 +24,7 @@ export function Bell() {
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); document.getElementById('bellBtn')?.focus(); } };
     document.addEventListener('mousedown', close);
     document.addEventListener('keydown', esc);
+    setTimeout(() => (box.current?.querySelector('.bell-pop button') as HTMLElement | null)?.focus(), 0);
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc); };
   }, [open]);
 
@@ -40,20 +42,20 @@ export function Bell() {
         {unread ? <span className="bell-n">{unread > 9 ? '9+' : unread}</span> : null}
       </button>
       {open ? (
-        <div className="bell-pop" role="dialog" aria-label="Notifications">
+        <div className="bell-pop" role="dialog" aria-label="Notifications" onBlur={(e) => { if (!box.current?.contains(e.relatedTarget as Node)) setOpen(false); }}>
           <div className="bell-h"><b>Notifications</b><span className="spacer"></span>
-            {unread ? <button className="linkish small" onClick={() => api.markRead('all').then((notifs) => patch({ notifs }))}>Mark all read</button> : null}</div>
+            {unread ? <button className="linkish small" onClick={() => api.markRead('all').then((notifs) => { patch({ notifs }); setMsg('All notifications marked read'); })}>Mark all read</button> : null}</div>
           <ul className="bell-list">
             {data.notifs.length ? data.notifs.slice(0, 20).map((n) => (
               <li key={n.id}><button className={'bell-it ' + (n.read ? '' : 'unread')} onClick={() => void go(n.id, n.rm, n.key)}>
-                <span className="bell-dot" aria-hidden="true"></span>
+                <span className="bell-dot" aria-hidden="true"></span>{n.read ? null : <span className="sr-only">Unread: </span>}
                 <span><b>{n.title}</b><span className="small sub bell-body">{n.body}</span><span className="small muted">{n.t} · {n.rm}{n.key ? ' · opens the cell' : ''}</span></span>
               </button></li>
             )) : <li className="empty small">No notifications yet.</li>}
           </ul>
         </div>
       ) : null}
-      <span className="sr-only" aria-live="polite">{unread ? unread + ' unread' : ''}</span>
+      <span className="sr-only" aria-live="polite">{msg || (unread ? unread + ' unread' : '')}</span>
     </div>
   );
 }

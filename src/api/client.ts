@@ -29,6 +29,8 @@ export interface SpecPatch {
 }
 export interface CostEntries { cpCost?: Record<string, number | null>; partPrice?: Record<string, number | null> }
 export interface SaveVersionInput {
+  /** PR quarter the compressor was priced at ('' or absent = latest). The server prices with its own PR lines. */
+  prQuarter?: string;
   input: QuoteInput;
   snap: RateSnapshot;
   lpp: LppMap;
@@ -120,6 +122,8 @@ export interface ApiClient {
   prLines(): Promise<PrLine[]>;
   /** POST /api/costing/pr-lines — add a PR line (Costing only; used by "Simulate spike") */
   addPrLine(input: Omit<PrLine, 'id'>): Promise<PrLine>;
+  /** DELETE /api/costing/pr-lines?test=1 — remove demo test lines (Costing only); returns how many */
+  removeTestPrLines(): Promise<number>;
   /** GET /api/brands — brands with their models and approved-spec counts (KAM, heads, Costing) */
   brands(): Promise<BrandSummary[]>;
   /** GET /api/brands/models/:id/specs — approved specs, newest first; quote totals for Costing only */

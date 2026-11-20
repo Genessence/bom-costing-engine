@@ -12,10 +12,12 @@ VITE_API_MODE=http VITE_API_BASE_URL=http://localhost:4000 pnpm dev   # use the 
 ```
 
 - `src/domain/` — types, seed data, pure costing engine, permissions
-- `src/api/` — `ApiClient` contract, mock backend (localStorage key `bom-costing-poc-v3`), HTTP stub, request inspector
+- `src/api/` — `ApiClient` contract, mock backend (localStorage key `bom-costing-poc-v6`), HTTP stub, request inspector
 - `src/components/`, `src/features/` — shell and screens; charts are hand-rolled SVG
 - `src/lib/` — SheetJS file helpers (lazy-loaded) and picture resizing
-- `docs/amber/` — Amber's sample spec sheet the template, seed and import test are built from
+- `docs/amber/`, `src/domain/amber/layout.json`, `public/amber-spec/*.png` — Amber's sample sheet, its extracted layout and pictures. **Not in git** (Amber's file, public repo): get them from the team. The app runs without them (the Excel view falls back to a layout built from the template, without pictures) and the tests that need them are skipped.
+
+Feature map of this phase (see the HANDOFF acceptance checklist, items 22–33): multi-model requests and three R&D teams, Excel view identical to Amber's sheet, SAP item-master matching for new parts, revisions / live view / remarks / bell / Outbox, change point price library, compressor PR pricing by quarter, PR price spikes with where-used, To/CC quote email, role switcher and What changed, Brands, Costing Specifications. PR = Purchase Requisition everywhere.
 
 ## Deploying to Vercel
 Import the repo in Vercel; `vercel.json` sets the Vite framework, `pnpm install --frozen-lockfile`,

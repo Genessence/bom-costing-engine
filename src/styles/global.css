@@ -530,3 +530,12 @@ body:has(.scrim) .api-pill{right:auto;left:18px}
 .cs-item.bad{border-color:#F0C9C1;background:var(--up-wash)}
 .cs-item.tbd{border-style:dashed}
 .cs-val{font-family:var(--mono,ui-monospace,Menlo,monospace);font-size:12.5px;word-break:break-word}
+.who-it:focus-visible,.bell-pop button:focus-visible,.who-pop button:focus-visible,.cs-card button:focus-visible{outline:2px solid var(--pine);outline-offset:-2px}
+.chips:focus-within{outline:2px solid var(--pine)}
+.bell-n{background:#C0392B}
+.row-btn{font:inherit;color:inherit;text-align:left;padding:0}
+.chip-mail button{min-width:24px;min-height:24px}
+.cell.suggested::placeholder{font-style:italic;color:var(--pine-3)}
+.acc-h{margin:0;font-size:inherit;font-weight:inherit}
+.ob-btn{display:grid;gap:3px;width:100%;text-align:left;background:none;border:0;padding:10px 14px;cursor:pointer;color:inherit;font:inherit}
+.ob-list li{padding:0}

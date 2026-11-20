@@ -2,8 +2,8 @@
    every call logged to the inspector. Returns deep copies so callers can't mutate the "server" state.
    Like a real server it never trusts the client: role, status and input are checked on every call, and
    internal costing rows, change-point costs and part prices are only sent to Costing. */
-import { INTERNAL_KEYS, ALL_ROWS, computedValue, internalRefOf, isTbc, isTbd, num, quote, rowDef, validateSpec } from '../../domain/engine';
-import { can, canEditSpec, COSTABLE_STATUSES, isHeadOf, seesCosts, type Action } from '../../domain/permissions';
+import { INTERNAL_KEYS, ALL_ROWS, computedValue, internalFlagsOf, isTbc, isTbd, num, quote, rowDef, validateSpec } from '../../domain/engine';
+import { can, canEditSpec, canRecheck, canRemark, COSTABLE_STATUSES, isHeadOf, seesCosts, type Action } from '../../domain/permissions';
 import { APPROVED_PARTS, BASE_MODELS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, COSTING_TEAM, emailOf, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, rmId, SAP_LPP, TEAMS, UPLOAD_SHEET } from '../../domain/seed';
 import { isIsoDate } from '../../domain/timeline';
 import type { ApprovedSpec, BrandSummary, ChangePoint, FeatureKey, LppMap, Milestone, NewPart, Notification, OutboxMail, Person, PicSlot, Request, Scenario, Version } from '../../domain/types';
@@ -12,6 +12,7 @@ import { tracked } from '../inspector';
 import { getItem, matchPart, searchItems } from '../../domain/itemMaster';
 import { diffRevisions, snapshot } from '../../domain/revisions';
 import { quoteTemplate } from '../../domain/mail';
+import { quartersOf, ratesFor } from '../../domain/pr';
 import { autoCostingSpecs, CS_LABEL, sameContent, type CsKey } from '../../domain/costingSpecs';
 import { cpKey, quarterOf } from '../../domain/cpLibrary';
 import { freshDB, loadDB, requestDefaults, resetDB, saveDB, type DB } from './db';
@@ -38,7 +39,9 @@ const INTERNAL = new Set(INTERNAL_KEYS);
 const PIC_SLOTS: PicSlot[] = ['idu', 'odu', 'remote'];
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_TEXT;
 const own = <T extends object>(o: T, k: unknown): k is keyof T => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
-const MONEY_NOTE = /₹|@/;
+const MONEY_NOTE = /₹|@|\b(rs\.?|inr)\s?\d|\d\s*(per set|\/set)\b|\btarget\b[^.;\n]*\d/i;
+/** Money in free text (₹ / Rs / INR amounts, "per set" amounts, "target … 21.5k"), masked for non-Costing roles. */
+const MONEY_TEXT = /(₹|\brs\.?|\binr)\s?[\d,.]+\s*(k|lakh|lac|l|cr)?(\s?(per set|\/set))?|\b\d[\d,.]*\s*(k|lakh|lac|cr)?\s*(per set|\/set)\b|\b(target|price)\b[^.;\n\d]{0,30}\d[\d,.]*\s*(k|lakh|lac|l|cr)?/gi;
 const MATERIALS = ['Copper', 'Aluminium', 'Steel', 'Plastic', 'Other'];
 
 /** A new value must fit its row: a listed option, a number (or TBD/TBC), an approved part code, an Amber CBU base model. Blank is always allowed. */
@@ -58,9 +61,9 @@ function viewFor(r: Request, u: Person, seen?: number): Request {
   const spec = { ...r.spec };
   INTERNAL_KEYS.forEach((k) => delete spec[k]);
   return {
-    ...r, spec, ref: internalRefOf(r.spec), seenRev: seen,
+    ...r, spec, ref: internalFlagsOf(r.spec), seenRev: seen,
     // A customer target price in the request note is still a price: only Costing receives it.
-    note: MONEY_NOTE.test(r.note) ? r.note.replace(/(₹|rs\.?|inr)\s?[\d,.]+(\s?(per set|\/set|k|lakh|l|cr))?/gi, '[price visible to Costing]') : r.note,
+    note: r.note.replace(MONEY_TEXT, '[price visible to Costing]'),
     remarks: r.remarks.filter((m) => !m.priv),
     // Internal rows never leave through the change log, and quoted prices / customer emails stay with Costing.
     specLog: r.specLog.filter((l) => !INTERNAL.has(l.k)),
@@ -109,7 +112,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
   };
   const out = (r: Request) => { const u = me(); return viewFor(r, u, DB.seen[u.id]?.[r.id]); };
   const modelCode = (r: Request) => MODELS.find((m) => m.id === r.model)?.code ?? r.model;
-  let seq = Date.now() % 100000;
+  let seq = Date.now(); // monotonic across reloads, so ids never sort before older ones
   const notify = (to: string[], n: Omit<Notification, 'id' | 'to' | 't' | 'read'>) => {
     [...new Set(to)].filter((p) => own(PEOPLE, p)).forEach((p) => DB.notifications.unshift({ ...n, id: 'N-' + ++seq, to: p, t: nowStamp(), read: false }));
   };
@@ -258,7 +261,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
           // The library keeps one working price per change per request; it is approved when the quote is sent.
           const key = cpKey(c);
           DB.cpLibrary = DB.cpLibrary.filter((x) => !(x.rm === r.id && x.key === key && !x.approved));
-          if (v !== null) DB.cpLibrary.push({ id: 'CPL-' + ++seq, key, label: c.label, from: c.from, to: c.to, model: r.model, rm: r.id, date: '2026-11-11', quarter: quarterOf('2026-11-11'), price: v, by: u.id, approved: false });
+          if (v !== null) DB.cpLibrary.push({ id: 'CPL-' + ++seq, key, label: c.label, from: c.from, to: c.to, model: r.model, rm: r.id, date: nowStamp().slice(0, 10), quarter: quarterOf(nowStamp().slice(0, 10)), price: v, by: u.id, approved: false });
         });
         Object.entries(e?.partPrice ?? {}).forEach(([pid, v]) => {
           const p = r.parts.find((x) => x.id === pid);
@@ -288,7 +291,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
           // Every override of the generated shorthand is audit-logged, visible to the costing team only.
           const label = CS_LABEL[k as CsKey] ?? k;
           if (!v.trim()) audit(u.id, 'Costing Specification reset to shorthand: ' + label, id + ' · ' + (from || '(blank)') + ' → ' + (auto[k as CsKey] ?? ''), true);
-          else if (!sameContent(v, auto[k as CsKey] ?? '')) audit(u.id, 'Costing Specification overridden: ' + label, id + ' · ' + (auto[k as CsKey] ?? '') + ' → ' + v, true);
+          else if (!sameContent(v, auto[k as CsKey] ?? '', k)) audit(u.id, 'Costing Specification overridden: ' + label, id + ' · ' + (auto[k as CsKey] ?? '') + ' → ' + v, true);
         });
         audit(u.id, 'Updated internal costing summary', id);
         return out(r);
@@ -332,14 +335,17 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
 
     recheckParts: (id) =>
       call('POST', '/api/requests/' + id + '/parts/recheck', () => {
-        me();
+        const u = me();
         const r = req(id);
-        // Only the match columns change; descriptions, quantities and Costing's prices stay as they are.
+        if (!canRecheck(u, r)) throw new ApiError(403, 'Only the engineer editing this spec, or Costing before the quote is sent, can re-check SAP');
+        // Only the match columns change; descriptions and quantities stay. A changed code clears Costing's price.
+        let moved = 0;
         r.parts.forEach((p) => {
           const m = matchPart({ pc: p.match === 'matched' ? '' : p.pc, desc: p.desc }, (code) => own(SAP_LPP, code));
-          if (m.pc !== p.pc) p.price = null;
+          if (m.pc !== p.pc) { p.price = null; moved++; }
           p.pc = m.pc; p.match = m.match; p.matchName = m.matchName; p.checkedAt = nowStamp();
         });
+        if (moved) audit(u.id, 'Re-checked new parts against SAP (' + moved + ' code' + (moved > 1 ? 's' : '') + ' changed)', id);
         return out(r);
       }, 350),
 
@@ -402,7 +408,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         const r = req(id);
         if (r.status === 'APPROVED') {
           r.status = 'COSTING';
-          r.hist.push({ t: nowStamp(), who: u.id, a: 'Started costing', n: 'Source: ' + source });
+          r.hist.push({ t: nowStamp(), who: u.id, a: 'Started costing', n: 'Source: ' + (source === 'Manual' ? 'Manual' : 'AICM') });
           audit(u.id, 'Started costing', id);
         }
         return out(r);
@@ -512,14 +518,19 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         FEATURES.forEach((f) => { const v = payload.input.spec[featureKey(f.k)]; if (v === 'Yes' || v === 'No') spec[featureKey(f.k)] = v; });
         const input = { spec, changes: r.changes.map((c) => ({ ...c })), parts: r.parts.map((p) => ({ ...p })) };
         const lpp = { ...SAP_LPP }, features = { ...DB.featurePrices };
-        const q = quote(input, { snap, lpp, features }, { priceMode });
+        const cpLines = DB.prLines.filter((l) => l.pc.startsWith('CMP-'));
+        const qs = quartersOf(cpLines);
+        if (payload.prQuarter && !qs.includes(payload.prQuarter)) throw new ApiError(400, 'Unknown PR quarter ' + String(payload.prQuarter).slice(0, 20));
+        const prQuarter = payload.prQuarter || qs[qs.length - 1];
+        const pr = cpLines.length ? ratesFor(cpLines, prQuarter) : undefined;
+        const q = quote(input, { snap, lpp, features, pr }, { priceMode });
         if (Math.abs(q.total - payload.total) > 1) throw new ApiError(409, 'The quote changed while you were working (server total ₹' + Math.round(q.total).toLocaleString('en-IN') + '). Reload the workbench and save again.');
         const prev = DB.versions.filter((v) => v.model === r.model);
         const m = MODELS.find((x) => x.id === r.model)!;
         const v: Version = {
           id: 'VER-' + (1100 + DB.versions.length), model: r.model, req: reqId, v: prev.length + 1, quarter: 'Q4 2026', basis: payload.basis,
           on: '2026-11-11', by: u.id, source: payload.source === 'Manual' ? 'Manual' : 'AICM', status: 'DRAFT', note: String(payload.note || '').slice(0, 1000), snap: { ...snap },
-          input, lpp, features, priceMode,
+          input, lpp, features, priceMode, ...(pr ? { pr, prQuarter } : {}),
           total: q.total, material: q.material, sentTo: 'sourcing@' + m.brand.toLowerCase().replace(/\s+/g, '') + '.example',
         };
         DB.versions.push(v);
@@ -554,9 +565,15 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
     saveScenario: (input) =>
       call('POST', '/api/simulations', () => {
         const u = allow('simulation:write', 'Only the costing team can save scenarios');
-        const sc: Scenario = { ...input, id: 'SIM-' + (200 + DB.scenarios.length), by: u.id, on: nowStamp() };
+        const name = typeof input?.name === 'string' ? input.name.trim().slice(0, 80) : '';
+        if (!name) throw new ApiError(400, 'Name the scenario');
+        const pct = {} as Scenario['pct'];
+        for (const c of COMMODITIES) { const v = input.pct?.[c.code]; if (!Number.isFinite(v) || v < -50 || v > 50) throw new ApiError(400, 'Each rate change is a percentage between −50 and 50'); pct[c.code] = v; }
+        const models = Array.isArray(input.models) ? [...new Set(input.models)].filter((m) => MODELS.some((x) => x.id === m)) : [];
+        if (!models.length) throw new ApiError(400, 'Pick at least one model');
+        const sc: Scenario = { name, pct, models, id: 'SIM-' + (200 + DB.scenarios.length), by: u.id, on: nowStamp() };
         DB.scenarios.unshift(sc);
-        audit(u.id, 'Saved simulation ' + sc.name, sc.id);
+        audit(u.id, 'Saved simulation ' + sc.name, sc.id, true); // names often carry prices: Costing-only entry
         return sc;
       }),
 
@@ -590,6 +607,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         const u = me();
         if (u.role === 'admin') throw new ApiError(403, 'Admins cannot post remarks');
         const r = req(id);
+        if (!canRemark(u, r)) throw new ApiError(403, 'Only people on this request can post remarks');
         const text = typeof input?.text === 'string' ? input.text.trim() : '';
         if (!text || text.length > 1000) throw new ApiError(400, 'A remark is 1 to 1000 characters');
         if (input.key != null && (typeof input.key !== 'string' || !(rowDef(input.key) || input.key === 'baseModel'))) throw new ApiError(400, 'Unknown spec cell');
@@ -632,10 +650,13 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
       if (!/^[A-Z0-9][A-Z0-9-]{2,40}$/.test(pc)) throw new ApiError(400, 'Enter a valid part code');
       const vendor = String(input.vendor ?? '').trim().slice(0, 80);
       if (!vendor) throw new ApiError(400, 'Enter the vendor');
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(input.date))) throw new ApiError(400, 'Enter the PR date as YYYY-MM-DD');
+      const dt = String(input.date);
+      const parsed = new Date(dt + 'T00:00:00Z');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dt) || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== dt) throw new ApiError(400, 'Enter a real PR date as YYYY-MM-DD');
+      if (dt > nowStamp().slice(0, 10)) throw new ApiError(400, 'A PR date cannot be in the future');
       if (!Number.isInteger(input.qty) || input.qty < 1 || input.qty > 1e7) throw new ApiError(400, 'Quantity is a whole number of units');
       if (!Number.isFinite(input.rate) || input.rate <= 0 || input.rate > 1e7) throw new ApiError(400, 'Rate is a positive number of rupees');
-      const line = { id: 'PR-' + ++seq, pc, vendor, date: input.date, qty: input.qty, rate: Math.round(input.rate * 100) / 100, note: input.note ? String(input.note).slice(0, 200) : undefined };
+      const line = { id: 'PR-' + ++seq, pc, vendor, date: input.date, qty: input.qty, rate: Math.round(input.rate * 100) / 100, note: input.note ? String(input.note).slice(0, 200) : undefined, ...(input.test ? { test: true } : {}) };
       DB.prLines.push(line);
       audit(u.id, 'Added Purchase Requisition line', pc); // no rate: the audit log is visible to every role
       return line;
@@ -668,12 +689,20 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
       }).sort((a, b) => b.approvedOn.localeCompare(a.approvedOn));
     }),
 
+    removeTestPrLines: () => call('DELETE', '/api/costing/pr-lines?test=1', () => {
+      const u = allow('costing:write', 'Only the costing team can remove Purchase Requisition lines');
+      const n = DB.prLines.filter((l) => l.test).length;
+      DB.prLines = DB.prLines.filter((l) => !l.test);
+      if (n) audit(u.id, 'Removed ' + n + ' test PR line(s)', 'PR lines');
+      return n;
+    }, 200),
+
     outbox: () =>
       call('GET', '/api/outbox', () => {
         const u = me();
         if (seesCosts(u.role)) return DB.outbox;
         // Quotation emails carry prices: other roles see that one went out, not what it said.
-        return DB.outbox.map((m) => (m.costing ? { ...m, body: 'Quotation details are visible to the costing team only.', attachment: m.attachment ? { name: 'Quotation attachment (Costing only)', rows: 0 } : undefined } : m));
+        return DB.outbox.map((m) => (m.costing ? { ...m, to: ['Customer (Costing only)'], cc: m.cc.length ? ['CC (Costing only)'] : [], body: 'Quotation details are visible to the costing team only.', attachment: m.attachment ? { name: 'Quotation attachment (Costing only)', rows: 0 } : undefined } : m));
       }, 200),
 
     audit: () => call('GET', '/api/audit?limit=50', () => { const u = me(); return seesCosts(u.role) ? DB.audit : DB.audit.filter((a) => !a.costing); }, 200),

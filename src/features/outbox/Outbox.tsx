@@ -21,19 +21,18 @@ export function Outbox() {
           {mails.length ? (
             <div className="grid g-main">
               <div className="panel"><div className="panel-b" style={{ padding: 0 }}>
-                <ul className="ob-list" role="listbox" aria-label="Emails">
+                <ul className="ob-list" aria-label="Emails">
                   {mails.map((x) => (
-                    <li key={x.id} role="option" aria-selected={x.id === sel} tabIndex={0} className={x.id === sel ? 'on' : ''}
-                      onClick={() => setSel(x.id)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSel(x.id); } }}>
+                    <li key={x.id} className={x.id === sel ? 'on' : ''}><button className="ob-btn" aria-current={x.id === sel ? 'true' : undefined} onClick={() => setSel(x.id)}>
                       <div className="row-x small"><span className={'chip ' + (x.kind === 'quote' ? 'dark' : '')}>{KIND[x.kind]}</span><span className="muted">{x.t}</span></div>
                       <b className="ob-subj">{x.subject}</b>
                       <span className="small muted">To {x.to.join(', ')}{x.cc.length ? ' · cc ' + x.cc.join(', ') : ''}</span>
-                    </li>
+                    </button></li>
                   ))}
                 </ul>
               </div></div>
               {m ? (
-                <div className="mail" aria-live="polite">
+                <div className="mail" aria-label="Selected email">
                   <div className="mh">
                     <span>From</span><b>{m.from}</b>
                     <span>To</span><b>{m.to.join(', ')}</b>

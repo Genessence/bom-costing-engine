@@ -35,23 +35,23 @@ export function RevisionsPanel({ x }: { x: Request }) {
             {d.fields.map((f) => <tr key={f.k}><td className="small">{f.label}</td><td className="small muted">{show(f.k, f.from)}</td><td className="small"><b>{show(f.k, f.to)}</b></td></tr>)}
             {d.changes.added.map((c) => <tr key={'ca' + c.id}><td className="small">Change point added</td><td></td><td className="small"><b>{c.label}: {c.from} → {c.to}</b></td></tr>)}
             {d.changes.removed.map((c) => <tr key={'cr' + c.id}><td className="small">Change point removed</td><td className="small muted">{c.label}</td><td></td></tr>)}
-            {d.parts.added.map((p) => <tr key={'pa' + p.id}><td className="small">New part added</td><td></td><td className="small"><b>{p.desc}</b></td></tr>)}
-            {d.parts.removed.map((p) => <tr key={'pr' + p.id}><td className="small">New part removed</td><td className="small muted">{p.desc}</td><td></td></tr>)}
-            {d.parts.changed.map((p) => <tr key={'pc' + p.to.id}><td className="small">New part changed</td><td className="small muted">{p.from.desc} ×{p.from.qty}</td><td className="small"><b>{p.to.desc} ×{p.to.qty}</b></td></tr>)}
+            {d.parts.added.map((p) => <tr key={'pa' + p.id}><td className="small">Part added</td><td></td><td className="small"><b>{p.desc}</b></td></tr>)}
+            {d.parts.removed.map((p) => <tr key={'pr' + p.id}><td className="small">Part removed</td><td className="small muted">{p.desc}</td><td></td></tr>)}
+            {d.parts.changed.map((p) => <tr key={'pc' + p.to.id}><td className="small">Part changed</td><td className="small muted">{p.from.desc} ×{p.from.qty}</td><td className="small"><b>{p.to.desc} ×{p.to.qty}</b></td></tr>)}
           </tbody></table>
-        ) : <p className="small muted">No differences between Rev {a} and Rev {b}.</p>) : <p className="small muted">Pick two different revisions.</p>}
+        ) : <p className="small muted">No differences between Rev {a} and Rev {b}.</p>) : <p className="small muted">Choose two different revisions to compare.</p>}
       </> : null}
     </div></div>
   );
 }
 
 export function RemarksPanel({ x, selKey, canPost, costing, onJump, onPosted }: {
-  x: Request; selKey: string | null; canPost: boolean; costing: boolean; onJump(k: string): void; onPosted(r: Request): void;
+  x: Request; selKey: string | null | undefined; canPost: boolean; costing: boolean; onJump(k: string): void; onPosted(r: Request): void;
 }) {
   const toast = useToast();
   const [text, setText] = useState('');
-  const [pin, setPin] = useState(true);
-  const [priv, setPriv] = useState(false);
+  const [pin, setPin] = useState(false);
+  const [priv, setPriv] = useState(costing); // Costing remarks stay with Costing unless shared on purpose
   const [busy, setBusy] = useState(false);
   const post = async () => {
     if (!text.trim()) { document.getElementById('rmText')?.focus(); return; }
@@ -60,6 +60,8 @@ export function RemarksPanel({ x, selKey, canPost, costing, onJump, onPosted }: 
       const r = await api.addRemark(x.id, { text, key: pin && selKey ? selKey : undefined, priv: costing && priv });
       onPosted(r);
       setText('');
+      setPin(false);
+      setPriv(costing);
       const last = r.remarks[r.remarks.length - 1];
       toast(last?.priv ? 'Remark saved for the costing team only' : 'Remark posted. Everyone on this request has been notified.');
     } catch (e) { toast((e as Error).message, true); }
@@ -83,9 +85,10 @@ export function RemarksPanel({ x, selKey, canPost, costing, onJump, onPosted }: 
           <label htmlFor="rmText" className="sr-only">Remark</label>
           <textarea id="rmText" className="inp" rows={2} maxLength={1000} placeholder="Add a remark for everyone on this request" value={text} onChange={(e) => setText(e.target.value)} />
           <div className="row-x small" style={{ flexWrap: 'wrap', gap: 8 }}>
-            <label className="row-x" style={{ gap: 4 }}><input type="checkbox" checked={pin && !!selKey} disabled={!selKey} onChange={(e) => setPin(e.target.checked)} />
-              {selKey ? <>Pin to <b>{selKey === 'baseModel' ? 'Base model' : specLabel(selKey)}</b></> : 'Click a cell to pin the remark to it'}</label>
-            {costing ? <label className="row-x" style={{ gap: 4 }}><input type="checkbox" checked={priv} onChange={(e) => setPriv(e.target.checked)} /> Costing team only</label> : null}
+            {selKey === undefined ? <span className="muted">Open the spec sheet to pin a remark to a cell</span> : (
+              <label className="row-x" style={{ gap: 4 }}><input type="checkbox" checked={pin && !!selKey} disabled={!selKey} onChange={(e) => setPin(e.target.checked)} />
+                {selKey ? <>Pin to <b>{selKey === 'baseModel' ? 'Base model' : specLabel(selKey)}</b></> : 'Select a cell or field to pin the remark to it'}</label>)}
+            {costing ? <label className="row-x" style={{ gap: 4 }}><input type="checkbox" checked={priv} onChange={(e) => setPriv(e.target.checked)} /> Costing team only (untick to share with R&amp;D and the KAM)</label> : null}
             <span className="spacer"></span>
             <button className="btn sm primary" onClick={post} disabled={busy}>{busyLabel(busy, 'Post remark', 'Posting')}</button>
           </div>

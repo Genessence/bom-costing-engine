@@ -57,9 +57,11 @@ src/
 | `/history`, `/history/:verId` | Searchable versions; pick one to see details, pick two to compare (rate effect vs scope effect, rate table, features / new parts / change points added or removed) | costing |
 | `/customer/:verId` | Customer view vs internal view of the spec frozen in the version (customer drops the internal section, base model, change points and new parts; rows that don't apply, e.g. reverse valve on Cool only, are dropped too); customer .xlsx export; email compose; send from system | costing |
 | `/library`, `/library/:modelId` | Customer → series → model tree with search; model card with quote trend (costing only) and requests | all |
+| `/brands`, `/brands/:brand`, `/brands/:brand/:modelId` | Brand cards → models → approved specs (newest first) → revisions with compare and remarks; specs open read-only in Excel or Form view (`/spec/:rm?from=brands&view=excel|form`). Quote totals are sent to Costing only | KAM, heads, Costing |
+| `/outbox` | Every email the system logged (spec submitted to the KAM, quotations to customers): to, cc, subject, body, attachment. Quotation bodies are hidden from non-Costing roles | all |
 | `/admin` | Users, permissions matrix, audit trail, reset demo data | admin |
 
-Global: top deck with brand, Ctrl/Cmd+K command palette, **AICM linked / Manual** rate-source switch, user switcher, scrolling commodity ticker, module tabs (locked tabs show a padlock and a "restricted" page), toasts, API pill + request log, demo banner.
+Global: top deck with brand, Ctrl/Cmd+K command palette, **AICM linked / Manual** rate-source switch, notification bell (unread count; a click opens the exact model and cell), one-click role switcher (Rahul, each R&D head, Ritika, Vivek, Admin; no sign-out), scrolling commodity ticker, module tabs (locked tabs show a padlock and a "restricted" page), toasts, API pill + request log, demo banner.
 
 ## Workflow (status machine)
 
@@ -67,6 +69,10 @@ Global: top deck with brand, Ctrl/Cmd+K command palette, **AICM linked / Manual*
 `APPROVED → (costing opens workbench) COSTING → (save version) COSTED → (send email) SENT`
 
 Every transition appends to the request `hist` and to the global audit log, with who and when.
+
+A customer request holds several models; each model is its own request record (`REQ-2611-025-M1`, `-M2`, …) with its own status, engineer, spec and costing, grouped by `group`. The KAM picks the R&D head (three teams: split inverter → Navdeep, high-capacity → Mahendra, export & window → Deepa); only that head may allocate (to their own team's engineers) and approve/return (403 otherwise).
+
+Each submit freezes a **revision** (customer rows, base model, change points and new parts; never internal rows or prices), emails the KAM (cc the head; logged in the Outbox) and notifies the head and Costing with the change points only. Watchers see saved edits highlighted live (from → to, who, when) until the next revision. Remarks may be pinned to a cell and notify everyone else on the request; Costing remarks that mention money stay Costing-only. Approved specs appear under Brands.
 
 ## Costing engine (must produce the same numbers as the POC)
 
@@ -82,7 +88,7 @@ Landed cost per commodity:
 Line cost (`chassisCost(spec, …)`, priced on the spec's own chassis):
 - Copper lines come from the coil spec: `hairpins × 2 × tube length × kg/m(OD, wall)` for evaporator and condenser, plus liquid/gas pipe runs; `(1 + scrap) × landed rate + process`. Simplified (no return bends or headers).
 - Other material lines: `kg × chassis scale × (1 + scrap) × landed rate + process cost`
-- Compressor: `landed × cpFactor` of the GMCC model on the spec (approved-parts master)
+- Compressor: priced by part code from the **Purchase Requisition (PR) rate** of the chosen quarter (qty-weighted average of that quarter's PR lines, latest quarter by default, a code with no PR that quarter uses its latest earlier quarter). Without a PR rate it falls back to `landed × cpFactor` of the GMCC model on the spec. PR pricing is opt-in through `QuoteCtx.pr`; the Simulation compressor slider scales the PR rates
 - Bought-outs with a part slot (IDU/ODU controller, fan motors, EEV, reverse valve, service valves): LPP of the spec's part code; a blank part code falls back to the chassis default and is flagged "Cost estimated, part code missing"
 - Spec values that are blank, TBD or TBC are borrowed from the base model and listed as estimated
 
@@ -102,7 +108,14 @@ Seed check values (AICM mode, Q3 snapshot; re-baselined for the Amber template):
 - Coil copper on the 22K 5S INV sample: evaporator 1.30 kg (0.21 wall), 1.48 kg at 0.24 wall, condenser 4.43 kg
 - Daikin v1 → v3: rate effect +₹2,168, scope effect −₹128
 
-Write unit tests for these.
+Write unit tests for these. The check values are computed without PR rates (`QuoteCtx.pr` unset). **Re-baseline note (Section 7):** with the seeded PR rates (latest quarter = today's landed level, rounded to the rupee) the live totals move by under ₹1 per set (VL-183V-3S +₹0.43, DK-FTKM18-5S −₹0.09, CBU 22K 3S +₹0.32, 22K 5S INV +₹0.74), so the rounded check values above still hold and were not changed.
+
+Other pure logic, each with tests in `src/domain/*.test.ts`:
+- `revisions.ts`: snapshot (no internal rows or prices), diff of any two revisions, live changes since the last revision, Changed badge
+- `cpLibrary.ts`: change point price library keyed by field + from + to (case/space-insensitive); pre-fill = newest approved price, else newest; stale when more than one quarter old. Entries are approved when the quote is sent
+- `pr.ts`: quarter rates; spikes = latest PR line vs average of the earlier PR lines for the part code, ≥ +10% up (red), ≤ −10% down (green); where-used impact per set = move × qty, total = impact × forecast volume (`FORECAST_VOLUME` in seed, demo numbers)
+- `costingSpecs.ts`: rows 106–119 shorthand: coils `"{rows}R, {OD}mm, {HP}HP, {FPI}FPI, {wall}IGT, {length}mm"`, compressor = E32 (model), motors make + model, controller make + description (ODU, else IDU), service valve `gas, liquid`, refrigerant `R32 – {charge}`, fan `blades, part code`; a stored value whose words differ from the shorthand is **Overridden**; coil wall in the row vs the spec → mismatch; TBD/placeholder text → flagged. For the 22K sample the shorthand matches Amber's rows except the 0.21/0.24 wall
+- `whatChanged.ts`: per-model timeline of status moves, revisions, edits (grouped per person per minute) and remarks
 
 ## REST contract for the future Express backend (the mock implements the same shapes)
 
@@ -133,8 +146,17 @@ Write unit tests for these.
 | GET | /api/sap/bom/:modelCode | BOM from SAP |
 | GET | /api/sap/lpp?material=a,b,… | latest purchase prices, up to 200 codes |
 | POST | /api/simulations | save a scenario |
-| POST | /api/mail/send | send the customer sheet |
-| GET | /api/audit | audit trail |
+| GET | /api/audit | audit trail; Costing-only entries (e.g. Costing Specification overrides with from → to) are filtered out for other roles |
+| GET | /api/items/search?q=, /api/items/:code | SAP item master (no prices) |
+| POST | /api/requests/:id/parts/recheck | re-match the New Part List against the item master |
+| POST | /api/requests/:id/remarks | `{text, key?, priv?}`; pinning to an internal row needs Costing (403); money remarks from Costing are stored Costing-only |
+| GET | /api/notifications; POST /api/notifications/read | the signed-in user's bell; `{ids}` or `'all'` |
+| POST | /api/requests/:id/seen | marks the latest revision seen (clears Changed) |
+| GET | /api/outbox | logged emails; quotation bodies only for Costing |
+| GET | /api/costing/change-point-prices | change point price library, Costing only |
+| GET, POST | /api/costing/pr-lines | Purchase Requisition lines `{pc, vendor, date, qty, rate}`, Costing only; POST validates every field (used by "Simulate spike") |
+| GET | /api/brands; /api/brands/models/:id/specs | KAM, heads, Costing; approved specs newest first; `quote` only for Costing |
+| POST | /api/mail/send | `{versionId, to[], cc[]}`: at least one To, every address valid, max 10 each; subject/body from the template; customer xlsx attached; logged to the timeline and Outbox; approves the request's change point prices |
 
 ## Acceptance checklist (run every scenario before calling it done)
 
@@ -159,6 +181,18 @@ Write unit tests for these.
 19. R&D, leads and KAM never receive internal rows (including in the spec change log), change-point costs, part prices, compressor cost factors, or quoted prices / customer emails in the request timeline from any API response (only the wall reference used by the warning).
 20. Change points always add up exactly to the chassis difference, for blank, TBD, TBC or invalid values on any key. A change point's cost resets when R&D changes what the row says; a new part's price resets when its part code changes.
 21. Saving a version with unpriced rows, estimated part codes or zero-priced values needs an explicit acknowledgement in the save drawer.
+22. Multi-model: Rahul logs a 3-model Voltas request and picks a head; each model gets its own id, tabs on the request page and a roll-up ("1 of 3 models approved"). Another team's head gets 403 on allocate/approve.
+23. Excel view looks like Amber's sheet (merges, fills, pictures in column C, list blocks), edits in place with Excel keys and paste; the styled export round-trips through the importer.
+24. New parts: description required; a matched description fills the SAP code; an unmatched part never blocks and Costing sees it priced from weight × material rate with an Estimated chip; Re-check SAP works.
+25. Rahul watches a model live: saved edits highlight with from → to, who, when; the submit email is in the Outbox; a cell remark notifies the engineer, whose bell opens the exact cell. Revisions compare shows changed fields only; Changed badges clear when opened.
+26. Costing: a manual change point pre-fills the last library price with its quarter, History lists past prices, a price older than a quarter warns; the price is approved once the quote is sent.
+27. The compressor line reads "PR rate {quarter}"; switching the quarter re-prices; trends show on the workbench and Commodities; Simulation lists compressors.
+28. SAP BOM: PR spikes list (red ≥ +10%, green ≤ −10%), where-used with impact per set and total at forecast volume, copper (LME) row; Simulate spike adds a PR line and the part turns red.
+29. Quote email: To/CC chips validate each address; subject/body come from the template; the customer xlsx is attached; the send is logged on the timeline and in the Outbox.
+30. Role switcher changes persona in one click without signing out; each spec shows a What changed timeline.
+31. Brands → Voltas → 5 models → approved specs newest first → revisions compare and remarks, as Costing (quote chips) and as Rahul (no ₹ anywhere).
+32. Costing Specifications card on the workbench: Auto/Overridden/TBD chips, jump to source, cost per line; an override is flagged, mismatches show in the completeness panel, and the override is in the audit log for Costing only. Never on the customer sheet, email or export.
+33. Redaction: every endpoint above returns no prices, costs, PR rates, library prices, quote totals or internal rows to KAM, heads, R&D or Admin (tests in `src/api/mock/mockClient.test.ts`).
 
 ## Amber template
 
@@ -178,3 +212,10 @@ Source: `docs/amber/Sample_spec_sheet.xlsx` (not in git: it is Amber's customer 
 - `resetDemo` is open to any signed-in user as a demo convenience; a real API must restrict it to admins or drop it.
 - Pictures: re-encode server-side, check magic bytes and decoded size, store in object storage and return URLs.
 - Use `Object.hasOwn`/Maps for user-supplied keys and Zod `.strict()` schemas for every body.
+- Notifications, emails and remarks are built server-side from change points only; never put prices in them for non-Costing recipients. Request notes have ₹ amounts masked for non-Costing roles (a customer target price is a price).
+- The audit log is visible to every role: keep rates and internal values out of it, or mark the entry Costing-only (scenario saves and Costing Specification overrides are Costing-only).
+- Non-Costing roles get only `ref: {evMismatch, cdMismatch}` (is the coil wall different from Costing's summary), never the internal wall values.
+- Remarks: only Costing, the request's head, its engineer or the KAM who logged it (403 otherwise). Costing remarks default to Costing-only in the UI. Re-check SAP: the engineer while editing, or Costing before SENT; changed codes clear Costing's price and are audited.
+- Versions freeze the compressor PR rates and quarter used (`pr`, `prQuarter`); the server prices with its own PR lines for the requested quarter (400 for an unknown quarter) and the history rate/scope split uses each version's PR rates.
+- PR lines: real calendar dates, not in the future; "Simulate spike" lines are marked `test` and removable (DELETE /api/costing/pr-lines?test=1).
+- Known gap (not fixed in this phase): the client bundle imports seed data (`MODELS` with change point costs and new part prices, `SAP_LPP`, `SEED_VERSIONS`) directly for the mock. With a real backend those must live only on the server; add an ESLint `no-restricted-imports` rule for price-bearing seed exports in `src/features`, `src/components` and `src/state`. Free-text money redaction (notes, remarks) is regex best-effort; make target price a structured Costing-only field.

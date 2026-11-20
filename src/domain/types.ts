@@ -222,8 +222,8 @@ export interface Request extends SeedRequest {
   parts: NewPart[];
   tbd: Record<string, TbdMeta>;
   pics: Partial<Record<PicSlot, string>>;
-  /** Wall thickness from the internal costing summary. The API sends this instead of the internal rows to roles that can't see them, so the wall-thickness check still runs. */
-  ref?: { evWall?: number | null; cdWall?: number | null };
+  /** For roles that can't see the internal rows: only whether the coil walls differ from Costing's summary (no values), so the check still runs. */
+  ref?: { evWall?: number | null; cdWall?: number | null; evMismatch?: boolean; cdMismatch?: boolean };
   specLog: SpecLogEntry[];
   hist: HistEntry[];
   versions: string[];
@@ -261,6 +261,9 @@ export interface Version extends SeedVersion {
   total: number;
   material: number;
   sentTo: string;
+  /** Compressor PR rates frozen with the version (absent on versions priced from the landed rate). */
+  pr?: Record<string, number>;
+  prQuarter?: string;
 }
 
 export type SimPct = Record<CommodityCode, number>;

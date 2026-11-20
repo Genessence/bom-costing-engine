@@ -194,8 +194,9 @@ function cpFactorFor(spec: Spec): number | undefined {
 }
 /** Compressor part code on the spec (from its model, else the part code field). */
 export function cpCodeFor(spec: Spec): string | undefined {
-  const byModel = APPROVED_PARTS.find((p) => p.slot === 'cp' && sameVal(p.model, spec.cpModel));
-  return byModel?.pc ?? (spec.cpPc ? partByCode(spec.cpPc)?.pc ?? spec.cpPc : undefined);
+  // An explicit part code wins over the model name (the part code is what PR lines are raised against).
+  if (spec.cpPc && partByCode(spec.cpPc)?.slot === 'cp') return spec.cpPc;
+  return APPROVED_PARTS.find((p) => p.slot === 'cp' && sameVal(p.model, spec.cpModel))?.pc;
 }
 
 /* ----- chassis engine (one spec) ----- */
@@ -437,16 +438,24 @@ export const quoteModel = (m: Model, ctx: QuoteCtx, opts: QuoteOptions = {}) => 
 
 /** Rate effect vs scope effect between two versions: price a's scope at b's rates; the rest is scope. */
 export function splitChange(
-  a: { input: QuoteInput; snap: RateSnapshot; lpp: LppMap; features: QuoteCtx['features']; priceMode: PriceMode; total: number },
-  b: { snap: RateSnapshot; total: number },
+  a: { input: QuoteInput; snap: RateSnapshot; lpp: LppMap; features: QuoteCtx['features']; priceMode: PriceMode; total: number; pr?: Record<string, number> },
+  b: { snap: RateSnapshot; total: number; pr?: Record<string, number> },
 ) {
-  const mid = quote(a.input, { snap: b.snap, lpp: a.lpp, features: a.features }, { priceMode: a.priceMode }).total;
+  // a's scope at b's rates, including b's compressor PR rates, so a PR move counts as rate, not scope.
+  const mid = quote(a.input, { snap: b.snap, lpp: a.lpp, features: a.features, pr: b.pr }, { priceMode: a.priceMode }).total;
   return { rate: mid - a.total, scope: b.total - mid };
 }
 
 /* ----- validation and completeness ----- */
 export interface SpecWarning { k: string; msg: string }
-export interface InternalRef { evWall?: number | null; cdWall?: number | null }
+/** Costing's view: the wall values in the internal summary. Other roles get only mismatch flags, never the values. */
+export interface InternalRef { evWall?: number | null; cdWall?: number | null; evMismatch?: boolean; cdMismatch?: boolean }
+/** What the API sends non-Costing roles: whether the coil wall differs from Costing's summary, no numbers. */
+export function internalFlagsOf(spec: Spec): InternalRef {
+  const r = internalRefOf(spec), w = (k: string) => num(spec[k]);
+  const off = (sum: number | null | undefined, v: number) => sum != null && v > 0 && Math.abs(v - sum) > 0.0005;
+  return { evMismatch: off(r.evWall, w('evWall')), cdMismatch: off(r.cdWall, w('cdWall')) };
+}
 export interface Completeness {
   counts: { filled: number; tbd: number; tbc: number; blank: number; total: number };
   requiredBlank: string[];
@@ -504,7 +513,11 @@ export function validateSpec(spec: Spec, tbd: Record<string, TbdMeta> = {}, ref?
 
   const warnings: SpecWarning[] = [];
   const R = ref ?? internalRefOf(spec);
-  ([['evWall', 'Evaporator', R.evWall], ['cdWall', 'Condenser', R.cdWall]] as const).forEach(([k, name, sum]) => {
+  if (ref && (ref.evMismatch !== undefined || ref.cdMismatch !== undefined)) {
+    ([['evWall', 'Evaporator', ref.evMismatch], ['cdWall', 'Condenser', ref.cdMismatch]] as const).forEach(([k, name, off]) => {
+      if (off) warnings.push({ k, msg: `${name} wall thickness differs from Costing's internal summary. Confirm the right value with Costing.` });
+    });
+  } else ([['evWall', 'Evaporator', R.evWall], ['cdWall', 'Condenser', R.cdWall]] as const).forEach(([k, name, sum]) => {
     const w = num(spec[k]);
     if (sum != null && w > 0 && Math.abs(w - sum) > 0.0005) warnings.push({ k, msg: ref
       ? `${name} wall thickness ${w} mm differs from Costing's internal summary (${sum} mm). Confirm the right value with Costing.`

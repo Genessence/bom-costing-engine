@@ -31,14 +31,22 @@ export function PrSpikes({ simulatePc }: { simulatePc?: string }) {
   const cuPct = (cuNow - cuBase) / cuBase;
   const cuRows = MODELS.filter((m) => m.brand !== 'Amber CBU').map((m) => { const kg = quoteModel(m, ctx).weights.CU; return { m, kg, impact: kg * (cuNow - cuBase), total: kg * (cuNow - cuBase) * volumeOf(m.id) }; });
 
+  const nTest = data.prLines.filter((l) => l.test).length;
+  const clearTest = async () => {
+    setBusy(true);
+    try { const n = await api.removeTestPrLines(); await refresh('prLines', 'audit'); toast(n + ' test PR line' + (n === 1 ? '' : 's') + ' removed'); }
+    catch (e) { toast((e as Error).message, true); }
+    setBusy(false);
+  };
   const simulate = async () => {
     const pc = simulatePc ?? cur?.pc ?? 'OFM-WEL-120';
     const ls = data.prLines.filter((l) => l.pc === pc).sort((a, b) => a.date.localeCompare(b.date));
     const last = ls[ls.length - 1];
     const avg = ls.length ? ls.reduce((a, b) => a + b.rate, 0) / ls.length : data.lpp[pc]?.lpp ?? 1000;
+    if (!window.confirm('Demo: add a test PR line for ' + pc + ' at +18% on its average? It is marked as a test line and counts in spikes and where-used until you remove it.')) return;
     setBusy(true);
     try {
-      await api.addPrLine({ pc, vendor: last?.vendor ?? 'Demo vendor', date: '2026-11-20', qty: last?.qty ?? 1000, rate: Math.round(avg * 1.18), note: 'Simulated spike (demo)' });
+      await api.addPrLine({ test: true, pc, vendor: last?.vendor ?? 'Demo vendor', date: '2026-11-11', qty: last?.qty ?? 1000, rate: Math.round(avg * 1.18), note: 'Simulated spike (demo)' });
       await refresh('prLines', 'audit');
       setSel(pc);
       toast(ls.length ? 'PR line added for ' + pc + ' at +18% on its average. It now shows as a spike.' : 'First PR line added for ' + pc + '. A spike needs at least one earlier PR to compare with.');
@@ -53,17 +61,17 @@ export function PrSpikes({ simulatePc }: { simulatePc?: string }) {
         <span className="chip up">{flagged.filter((s) => s.dir === 'up').length} up</span>
         <span className="chip down">{flagged.filter((s) => s.dir === 'down').length} down</span>
         <span className="spacer"></span>
-        <button className="btn sm" onClick={simulate} disabled={busy}>{busyLabel(busy, 'Simulate spike' + (simulatePc ? ' on ' + simulatePc : ''), 'Adding PR line')}</button>
+        {nTest ? <button className="btn sm ghost" onClick={clearTest} disabled={busy}>Remove {nTest} test line{nTest === 1 ? '' : 's'}</button> : null}
+        <button className="btn sm" onClick={simulate} disabled={busy}>{busyLabel(busy, 'Simulate spike (demo)' + (simulatePc ? ' on ' + simulatePc : ''), 'Adding PR line')}</button>
       </div>
       <div className="panel-b">
         <p className="small muted" style={{ marginTop: 0 }}>Read from PR lines only: the latest PR rate against the average of the earlier PRs for the same part code. {Math.round(SPIKE_PCT * 100)}% or more up is red, {Math.round(SPIKE_PCT * 100)}% or more down is green. Select a part to see where it is used.</p>
         <div style={{ overflowX: 'auto' }}>
           <table className="tbl"><thead><tr><th>Part code</th><th>Latest PR</th><th className="r">Latest rate</th><th className="r">Earlier avg</th><th className="r">Move</th><th className="r">Where used</th><th className="r">At forecast volume</th></tr></thead><tbody>
             {all.map((s) => { const u = used(s); const tot = u.reduce((a, b) => a + b.total, 0); return (
-              <tr key={s.pc} className={'click ' + (cur?.pc === s.pc ? 'sel-row' : '')} tabIndex={0} aria-selected={cur?.pc === s.pc}
-                onClick={() => setSel(s.pc)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSel(s.pc); } }}
+              <tr key={s.pc} className={'click ' + (cur?.pc === s.pc ? 'sel-row' : '')} onClick={() => setSel(s.pc)}
                 style={s.dir ? { background: s.dir === 'up' ? 'var(--up-wash)' : 'var(--down-wash)' } : undefined}>
-                <td><b>{s.pc}</b>{s.latest.note ? <div className="small warn-t">{s.latest.note}</div> : null}</td>
+                <td><button className="linkish row-btn" aria-pressed={cur?.pc === s.pc} aria-label={s.pc + ': show where used'} onClick={(e) => { e.stopPropagation(); setSel(s.pc); }}><b>{s.pc}</b></button>{s.latest.test ? <div className="small warn-t">Test PR line (demo)</div> : null}</td>
                 <td className="small">{s.latest.date}<div className="muted">{s.latest.vendor}, {fmt.n(s.latest.qty, 0)} nos</div></td>
                 <td className="r num">{fmt.inr(s.latest.rate)}</td>
                 <td className="r num muted">{fmt.inr(s.prevAvg)}</td>
@@ -71,9 +79,9 @@ export function PrSpikes({ simulatePc }: { simulatePc?: string }) {
                 <td className="r num">{u.length}</td>
                 <td className={'r num ' + (tot > 0 ? 'diff-up' : tot < 0 ? 'diff-dn' : '')}>{s.dir ? (tot >= 0 ? '+' : '−') + fmt.k(Math.abs(tot)) : <span className="muted small">within ±{Math.round(SPIKE_PCT * 100)}%</span>}</td>
               </tr>); })}
-            <tr className={'click ' + (sel === 'CU' ? 'sel-row' : '')} tabIndex={0} onClick={() => setSel('CU')} onKeyDown={(e) => { if (e.key === 'Enter') setSel('CU'); }}
+            <tr className={'click ' + (sel === 'CU' ? 'sel-row' : '')} onClick={() => setSel('CU')}
               style={Math.abs(cuPct) >= SPIKE_PCT ? { background: cuPct > 0 ? 'var(--up-wash)' : 'var(--down-wash)' } : undefined}>
-              <td><b>Copper (LME)</b><div className="small muted">Commodity, not a PR</div></td><td className="small">LME today<div className="muted">vs the quote basis</div></td>
+              <td><button className="linkish row-btn" aria-pressed={sel === 'CU'} aria-label="Copper (LME): show where used" onClick={(e) => { e.stopPropagation(); setSel('CU'); }}><b>Copper (LME)</b></button><div className="small muted">Commodity, not a PR</div></td><td className="small">LME today<div className="muted">vs the quote basis</div></td>
               <td className="r num">{fmt.inr(cuNow, 0)}/kg</td><td className="r num muted">{fmt.inr(cuBase, 0)}/kg</td>
               <td className={'r num ' + (cuPct > 0 ? 'diff-up' : cuPct < 0 ? 'diff-dn' : '')}><b>{pctTxt(cuPct)}</b></td><td className="r num">{cuRows.length}</td>
               <td className={'r num ' + (cuPct > 0 ? 'diff-up' : 'diff-dn')}>{(cuPct >= 0 ? '+' : '−') + fmt.k(Math.abs(cuRows.reduce((a, b) => a + b.total, 0)))}</td>

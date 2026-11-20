@@ -20,7 +20,8 @@ export const CURRENT_QUARTER = 'Q4 2026';
 /** Every price for this change, newest first. */
 export function historyFor(lib: CpPrice[], c: Pick<ChangePoint, 'label' | 'from' | 'to'>): CpPrice[] {
   const k = cpKey(c);
-  return lib.filter((e) => e.key === k).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+  // Newest date first; on the same date the later entry (array order = order entered) wins. Ids are not compared.
+  return lib.map((e, i) => ({ e, i })).filter(({ e }) => e.key === k).sort((a, b) => b.e.date.localeCompare(a.e.date) || b.i - a.i).map(({ e }) => e);
 }
 /** The price to start from: the newest approved price, else the newest one; with how stale it is. */
 export function lastPrice(lib: CpPrice[], c: Pick<ChangePoint, 'label' | 'from' | 'to'>, now = CURRENT_QUARTER): (CpPrice & { stale: boolean; age: number }) | null {

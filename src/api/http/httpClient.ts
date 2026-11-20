@@ -77,6 +77,7 @@ export function createHttpClient(baseUrl: string): ApiClient {
     brands: () => send('GET', '/api/brands'),
     brandSpecs: (id) => send('GET', '/api/brands/models/' + encodeURIComponent(id) + '/specs'),
     addPrLine: (input) => send('POST', '/api/costing/pr-lines', input),
+    removeTestPrLines: () => send('DELETE', '/api/costing/pr-lines?test=1'),
     audit: () => send('GET', '/api/audit?limit=50'),
     resetDemo: () => send('POST', '/api/admin/reset-demo', {}),
   };

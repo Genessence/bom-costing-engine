@@ -41,6 +41,7 @@ export function CostingSpecsCard({ x, c }: { x: Request; c: Q }) {
       await refresh('requests', 'audit');
       toast(v ? 'Override saved and logged' : 'Back to the generated shorthand');
       setEdit(null);
+      setTimeout(() => document.getElementById('cs-ov-' + k)?.focus(), 0);
     } catch (e) { toast((e as Error).message, true); }
     setBusy(false);
   };
@@ -62,21 +63,21 @@ export function CostingSpecsCard({ x, c }: { x: Request; c: Q }) {
                   {r.overridden ? <span className="chip warn" title={'Generated: ' + r.auto}>Overridden</span> : <span className="chip">Auto</span>}
                   {r.placeholder ? <span className="chip up">TBD</span> : null}
                   <span className="spacer"></span>
-                  {d != null ? <span className="num small muted" title="Cost this line drives">{fmt.inr(d)}</span> : null}
+                  {d != null ? <span className="num small muted">Drives {fmt.inr(d)}</span> : null}
                 </div>
                 {edit === r.k ? (
                   <form className="row-x" style={{ gap: 4, marginTop: 4 }} onSubmit={(e) => { e.preventDefault(); void save(r.k, val.trim()); }}>
                     <label className="sr-only" htmlFor={'cs-' + r.k}>{r.label}</label>
-                    <input id={'cs-' + r.k} className="inp sm" style={{ flex: 1 }} value={val} maxLength={200} autoFocus onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setEdit(null); }} />
+                    <input id={'cs-' + r.k} className="inp sm" style={{ flex: 1 }} value={val} maxLength={200} autoFocus onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setEdit(null); setTimeout(() => document.getElementById('cs-ov-' + r.k)?.focus(), 0); } }} />
                     <button className="btn sm primary" disabled={busy}>{busyLabel(busy, 'Save', 'Saving')}</button>
-                    <button type="button" className="btn sm ghost" onClick={() => setEdit(null)}>Cancel</button>
+                    <button type="button" className="btn sm ghost" onClick={() => { setEdit(null); setTimeout(() => document.getElementById('cs-ov-' + r.k)?.focus(), 0); }}>Cancel</button>
                   </form>
                 ) : <div className="cs-val">{r.value}</div>}
                 {r.mismatch ? <div className="small diff-up" role="note">⚠ {r.mismatch}</div> : null}
                 {r.overridden ? <div className="small muted">Generated: {r.auto}</div> : null}
                 <div className="row-x small" style={{ gap: 8, marginTop: 2 }}>
                   <Link to={'/spec/' + x.id + '?cell=' + encodeURIComponent(r.source[0])} title={'Built from ' + r.source.map(specLabel).join(', ')}>Jump to {specLabel(r.source[0]).split(': ').pop()}</Link>
-                  {!locked && edit !== r.k ? <button className="linkish" onClick={() => { setEdit(r.k); setVal(r.value); }}>Override</button> : null}
+                  {!locked && edit !== r.k ? <button id={'cs-ov-' + r.k} className="linkish" onClick={() => { setEdit(r.k); setVal(r.value); }}>Override</button> : null}
                   {!locked && r.overridden && edit !== r.k ? <button className="linkish" onClick={() => void save(r.k, '')} disabled={busy}>Use generated</button> : null}
                 </div>
               </div>
