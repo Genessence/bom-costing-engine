@@ -10,7 +10,7 @@ export const canOpen = (role: RoleId, mod: ModuleId | 'customer'): boolean => {
 export type Action =
   | 'request:create' | 'request:allocate' | 'spec:edit' | 'spec:submit' | 'spec:decide' | 'spec:internal'
   | 'costing:read' | 'costing:write' | 'commodities:write' | 'features:write' | 'sap:read' | 'simulation:write'
-  | 'mail:send' | 'timeline:edit' | 'admin:read';
+  | 'mail:send' | 'timeline:edit' | 'admin:read' | 'brands:read';
 
 const ACTIONS: Record<Action, RoleId[]> = {
   'request:create': ['kam', 'costing', 'lead'],
@@ -28,6 +28,7 @@ const ACTIONS: Record<Action, RoleId[]> = {
   'mail:send': ['costing'],
   'timeline:edit': ['lead', 'rnd'],
   'admin:read': ['admin'],
+  'brands:read': ['kam', 'lead', 'costing'],
 };
 export const can = (role: RoleId, action: Action): boolean => ACTIONS[action].includes(role);
 /** Internal costing rows, change-point costs and new-part prices: Costing only. */

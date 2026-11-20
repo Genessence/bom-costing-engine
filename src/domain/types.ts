@@ -355,3 +355,9 @@ export interface CostResult {
   weights: Weights;
   R: LandedRates;
 }
+
+/* ----- Brands tab ----- */
+export interface BrandModel { id: string; code: string; name: string; series: string; approved: number; latest: string | null }
+export interface BrandSummary { brand: string; models: BrandModel[]; approved: number }
+/** An approved spec of a brand model. `quote` is Costing only and never sent to other roles. */
+export interface ApprovedSpec { rm: string; group: string; approvedOn: string; approvedBy: string; engineer: string | null; status: Status; request: Request; quote?: { v: number; total: number; quarter: string; sentTo: string } }

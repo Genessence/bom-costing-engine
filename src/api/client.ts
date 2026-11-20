@@ -1,7 +1,7 @@
 /* The only door to data. Screens talk to an ApiClient; mock and HTTP implementations share this contract.
    Identity comes from the token returned by login(), never from arguments, so the HTTP client can drop in. */
 import type {
-  ApprovedPart, AuditEvent, ChangePoint, Chassis, FeaturePrices, LppMap, Milestone, Model, NewPart, Person, PicSlot,
+  ApprovedPart, ApprovedSpec, AuditEvent, BrandSummary, ChangePoint, Chassis, FeaturePrices, LppMap, Milestone, Model, NewPart, Person, PicSlot,
   Notification, OutboxMail, Priority, QuoteInput, RateMode, RateSnapshot, Request, Scenario, SimPct, Spec, TbdMeta, Version, VersionSource, PriceMode,
 } from '../domain/types';
 
@@ -120,6 +120,10 @@ export interface ApiClient {
   prLines(): Promise<PrLine[]>;
   /** POST /api/costing/pr-lines — add a PR line (Costing only; used by "Simulate spike") */
   addPrLine(input: Omit<PrLine, 'id'>): Promise<PrLine>;
+  /** GET /api/brands — brands with their models and approved-spec counts (KAM, heads, Costing) */
+  brands(): Promise<BrandSummary[]>;
+  /** GET /api/brands/models/:id/specs — approved specs, newest first; quote totals for Costing only */
+  brandSpecs(modelId: string): Promise<ApprovedSpec[]>;
   /** GET /api/outbox — every mock email; quotation bodies only for Costing */
   outbox(): Promise<OutboxMail[]>;
   /** GET /api/audit */

@@ -6,7 +6,7 @@ import { INTERNAL_KEYS, ALL_ROWS, computedValue, internalRefOf, isTbc, isTbd, nu
 import { can, canEditSpec, COSTABLE_STATUSES, isHeadOf, seesCosts, type Action } from '../../domain/permissions';
 import { APPROVED_PARTS, BASE_MODELS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, COSTING_TEAM, emailOf, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, rmId, SAP_LPP, TEAMS, UPLOAD_SHEET } from '../../domain/seed';
 import { isIsoDate } from '../../domain/timeline';
-import type { ChangePoint, FeatureKey, LppMap, Milestone, NewPart, Notification, OutboxMail, Person, PicSlot, Request, Scenario, Version } from '../../domain/types';
+import type { ApprovedSpec, BrandSummary, ChangePoint, FeatureKey, LppMap, Milestone, NewPart, Notification, OutboxMail, Person, PicSlot, Request, Scenario, Version } from '../../domain/types';
 import { ApiError, type ApiClient, type SpecPatch } from '../client';
 import { tracked } from '../inspector';
 import { getItem, matchPart, searchItems } from '../../domain/itemMaster';
@@ -58,6 +58,8 @@ function viewFor(r: Request, u: Person, seen?: number): Request {
   INTERNAL_KEYS.forEach((k) => delete spec[k]);
   return {
     ...r, spec, ref: internalRefOf(r.spec), seenRev: seen,
+    // A customer target price in the request note is still a price: only Costing receives it.
+    note: MONEY_NOTE.test(r.note) ? r.note.replace(/(₹|rs\.?|inr)\s?[\d,.]+(\s?(per set|\/set|k|lakh|l|cr))?/gi, '[price visible to Costing]') : r.note,
     remarks: r.remarks.filter((m) => !m.priv),
     // Internal rows never leave through the change log, and quoted prices / customer emails stay with Costing.
     specLog: r.specLog.filter((l) => !INTERNAL.has(l.k)),
@@ -66,6 +68,9 @@ function viewFor(r: Request, u: Person, seen?: number): Request {
     parts: r.parts.map(({ price: _p, ...p }) => p), // eslint-disable-line @typescript-eslint/no-unused-vars
   };
 }
+
+const APPROVED_ST = new Set(['APPROVED', 'COSTING', 'COSTED', 'SENT']);
+const approvedOn = (r: Request) => r.hist.filter((h) => h.a === 'Approved spec').pop()?.t ?? r.received;
 
 export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): DB } {
   let DB: DB = opts.db ?? loadDB();
@@ -628,6 +633,33 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
       audit(u.id, 'Added Purchase Requisition line', pc); // no rate: the audit log is visible to every role
       return line;
     }, 220),
+
+    brands: () => call('GET', '/api/brands', () => {
+      allow('brands:read', 'Your role cannot open the brand catalogue');
+      const by = new Map<string, BrandSummary>();
+      MODELS.filter((m) => m.brand !== 'Amber CBU').forEach((m) => {
+        const ap = DB.requests.filter((r) => r.model === m.id && APPROVED_ST.has(r.status));
+        const b = by.get(m.brand) ?? { brand: m.brand, models: [], approved: 0 };
+        b.models.push({ id: m.id, code: m.code, name: m.name, series: m.series, approved: ap.length, latest: ap.map(approvedOn).sort().pop() ?? null });
+        b.approved += ap.length;
+        by.set(m.brand, b);
+      });
+      return [...by.values()].sort((a, b) => b.approved - a.approved || a.brand.localeCompare(b.brand));
+    }),
+
+    brandSpecs: (modelId) => call('GET', '/api/brands/models/' + encodeURIComponent(modelId) + '/specs', () => {
+      const u = allow('brands:read', 'Your role cannot open the brand catalogue');
+      if (!MODELS.some((m) => m.id === modelId)) throw new ApiError(404, 'No such model');
+      return DB.requests.filter((r) => r.model === modelId && APPROVED_ST.has(r.status)).map((r): ApprovedSpec => {
+        const ok = r.hist.filter((h) => h.a === 'Approved spec').pop();
+        const spec: ApprovedSpec = { rm: r.id, group: r.group, approvedOn: approvedOn(r), approvedBy: ok?.who ?? r.lead ?? '', engineer: r.assignee, status: r.status, request: out(r) };
+        if (seesCosts(u.role)) {
+          const v = DB.versions.filter((x) => x.req === r.id || x.req === r.group).sort((a, b) => b.v - a.v)[0];
+          if (v) spec.quote = { v: v.v, total: v.total, quarter: v.quarter, sentTo: v.sentTo };
+        }
+        return spec;
+      }).sort((a, b) => b.approvedOn.localeCompare(a.approvedOn));
+    }),
 
     outbox: () =>
       call('GET', '/api/outbox', () => {

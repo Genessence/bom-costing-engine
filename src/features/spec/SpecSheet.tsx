@@ -73,6 +73,9 @@ function Sheet({ x }: { x: Request }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const gridRef = useRef<ExcelGridHandle>(null);
   const [view, setView] = useUiState<'excel' | 'form'>('specView', () => 'excel');
+  const [qs] = useSearchParams();
+  const fromBrand = qs.get('from') === 'brands';
+  useEffect(() => { const v = qs.get('view'); if (v === 'excel' || v === 'form') setView(v); }, [qs.get('view')]); // eslint-disable-line react-hooks/exhaustive-deps
   const layout = getLayout();
   const [checking, setChecking] = useState(false);
   const recheck = async (quiet = false) => {
@@ -252,7 +255,7 @@ function Sheet({ x }: { x: Request }) {
   return (
     <>
       <div className="page-head">
-        <div className="t"><div className="crumbs"><Link to="/requests" onClick={(e) => { if (dirty) { e.preventDefault(); leave('/requests'); } }}>Requests</Link> / <Link to={'/requests/' + x.id} onClick={(e) => { if (dirty) { e.preventDefault(); leave('/requests/' + x.id); } }}>{x.id}</Link> / Spec sheet</div><h1>Spec sheet: {spec.model || m.code} {changedBadge ? <span className="chip up" style={{ verticalAlign: 'middle' }}>Changed in Rev {x.revisions[x.revisions.length - 1].n}</span> : null}</h1>
+        <div className="t"><div className="crumbs">{fromBrand ? <><Link to="/brands">Brands</Link> / <Link to={'/brands/' + encodeURIComponent(m.brand) + '/' + m.id}>{m.brand} {m.code}</Link> / {x.id} (approved, read-only)</> : <><Link to="/requests" onClick={(e) => { if (dirty) { e.preventDefault(); leave('/requests'); } }}>Requests</Link> / <Link to={'/requests/' + x.id} onClick={(e) => { if (dirty) { e.preventDefault(); leave('/requests/' + x.id); } }}>{x.id}</Link> / Spec sheet</>}</div><h1>Spec sheet: {spec.model || m.code} {changedBadge ? <span className="chip up" style={{ verticalAlign: 'middle' }}>Changed in Rev {x.revisions[x.revisions.length - 1].n}</span> : null}</h1>
           <p>{m.name}. Amber's SAC INV layout. The internal costing section, base model and change points never go to the customer.</p></div>
         <div className="row-x"><StatusPill s={x.status} />
           {editable ? <>

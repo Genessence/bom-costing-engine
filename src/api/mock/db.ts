@@ -1,5 +1,5 @@
 /* In-memory mock database, persisted per browser. */
-import { modelInput, quote, specFor } from '../../domain/engine';
+import { modelInput, quote, specFor, specLabel } from '../../domain/engine';
 import {
   COMMODITIES, FEATURE_PRICES, MODELS, PEOPLE, SAMPLE_22K_TBD, SAP_LPP, SEED_REQUESTS, SEED_VERSIONS, SNAPS, STATUS, featureKey,
 } from '../../domain/seed';
@@ -73,6 +73,52 @@ function seedLibrary(): CpPrice[] {
 
 export { addDays };
 
+/** [group, model, received, lead, engineer, revisions] for past, approved and sent specs. */
+const HISTORY: [string, string, string, string, string, number][] = [
+  ['REQ-2509-007', 'M-VL18', '2025-09-08', 'navdeep', 'ritika', 3],
+  ['REQ-2603-012', 'M-VL18', '2026-03-16', 'navdeep', 'arjun', 2],
+  ['REQ-2510-003', 'M-VL12', '2025-10-13', 'navdeep', 'arjun', 2],
+  ['REQ-2605-009', 'M-VL12', '2026-05-11', 'navdeep', 'ritika', 3],
+  ['REQ-2606-014', 'M-VL18-5S', '2026-06-02', 'mahendra', 'sana', 3],
+  ['REQ-2511-018', 'M-VL22', '2025-11-17', 'mahendra', 'kabir', 2],
+  ['REQ-2608-002', 'M-VL22', '2026-08-03', 'mahendra', 'sana', 4],
+  ['REQ-2604-011', 'M-VL18-HC', '2026-04-06', 'mahendra', 'kabir', 2],
+  ['REQ-2603-004', 'M-DK18', '2026-03-02', 'navdeep', 'ritika', 3],
+  ['REQ-2512-010', 'M-LG24', '2025-12-08', 'mahendra', 'sana', 2],
+  ['REQ-2604-016', 'M-PN18', '2026-04-20', 'deepa', 'nikhil', 2],
+  ['REQ-2602-008', 'M-GD12', '2026-02-09', 'deepa', 'meera', 3],
+];
+/** Earlier values a field had in older revisions (newest revision = the model's spec). */
+const OLDER: [string, (v: string) => string][] = [
+  ['noise', (v) => String((Number(v) || 40) + 2)],
+  ['cdFpi', (v) => String((Number(v) || 18) - 1)],
+  ['iseer', (v) => ((Number(v) || 4.5) - 0.15).toFixed(2)],
+];
+function seedHistory(): Request[] {
+  return HISTORY.map(([group, modelId, received, lead, eng, nRev]) => {
+    const m = modelById(modelId);
+    const d = requestDefaults(m);
+    const t = (days: number, hm: string) => addDays(received, days) + ' ' + hm;
+    const r: Request = {
+      id: group + '-M1', group, n: 1, model: modelId, status: 'SENT', lead, assignee: eng, kam: 'rahul', received, due: addDays(received, 10),
+      priority: 'Medium', via: 'Email from ' + m.brand, note: '', ...d, specLog: [], versions: [], revisions: [], remarks: [],
+      hist: [{ t: received + ' 10:12', who: 'rahul', a: 'Logged request', n: 'Email · routed to ' + PEOPLE[lead].name }, { t: received + ' 15:40', who: lead, a: 'Allocated to ' + PEOPLE[eng].name, n: '' }],
+    } as Request;
+    for (let k = 1; k <= nRev; k++) {
+      const spec = { ...d.spec };
+      OLDER.slice(0, nRev - k).forEach(([f, older]) => { spec[f] = older(d.spec[f] ?? ''); });
+      const at = t(k + 1, k % 2 ? '16:20' : '11:45');
+      r.revisions.push(snapshot({ ...r, spec }, k, eng, at, k === 1 ? 'First submission' : 'Resubmitted after review'));
+      r.hist.push({ t: at, who: eng, a: 'Submitted spec Rev ' + k, n: '' });
+      if (k < nRev) r.hist.push({ t: t(k + 1, '18:00'), who: lead, a: 'Returned spec to R&D', n: 'Recheck ' + specLabel(OLDER[nRev - k - 1][0]) });
+    }
+    r.hist.push({ t: t(nRev + 2, '11:20'), who: lead, a: 'Approved spec', n: 'Locked for costing' }, { t: t(nRev + 3, '09:30'), who: 'vivek', a: 'Started costing', n: 'Source: AICM' },
+      { t: t(nRev + 8, '18:10'), who: 'vivek', a: 'Sent customer sheet', n: 'Quotation emailed to ' + m.brand });
+    if (nRev > 2) r.remarks.push({ id: 'RM-H' + group.slice(-3), t: t(2, '12:05'), who: 'rahul', text: m.brand + ' asked to keep the noise at or below ' + d.spec.noise + ' dB(A).', key: 'noise' });
+    return r;
+  });
+}
+
 const modelById = (id: string): Model => {
   const m = MODELS.find((x) => x.id === id);
   if (!m) throw new Error('Unknown model ' + id);
@@ -109,6 +155,8 @@ export function freshDB(): DB {
     if (st >= 2 && r.assignee) rq.revisions.push(snapshot(rq, 1, r.assignee, addDays(r.received, 4) + ' 17:05', 'First submission'));
     return rq;
   });
+  /* Approved spec history for the Brands tab: past requests, each with 2–4 revisions, approved and sent. */
+  requests.push(...seedHistory());
   /* The Voltas 18K 5S was resubmitted after the head's comments: Rev 1 → Rev 2 with real differences, and a pinned remark. */
   const vl = requests.find((r) => r.id === 'REQ-2611-025-M2');
   if (vl && vl.assignee) {
@@ -159,7 +207,8 @@ export function freshDB(): DB {
     outbox: [
       { id: 'MAIL-1', t: '2026-11-10 12:15', from: 'bom-costing@ambergroupindia.example', to: [emailOf('rahul')], cc: [emailOf('mahendra')], subject: 'REQ-2611-025 · VL-185V-5S: spec Rev 2 submitted', body: 'Sana Qureshi submitted Rev 2 of the VL-185V-5S spec.\n\nChanged since Rev 1:\n• Performance: ISEER: 5.1 → ' + (vl?.spec.iseer ?? '') + '\n• Condenser: FPI: 18 → ' + (vl?.spec.cdFpi ?? '') + '\n• Noise level: 42 → ' + (vl?.spec.noise ?? '') + '\n\nOpen in BOM Costing to review.', rm: 'REQ-2611-025-M2', kind: 'submit' },
     ],
-    seen: {},
+    // Everyone has already read the historical specs, so they carry no Changed badge.
+    seen: Object.fromEntries(Object.keys(PEOPLE).map((pid) => [pid, Object.fromEntries(requests.filter((r) => HISTORY.some((h) => h[0] === r.group)).map((r) => [r.id, r.revisions.length]))])),
     cpLibrary: seedLibrary(),
     prLines: seedPr(),
   };

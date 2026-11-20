@@ -3,7 +3,7 @@ import { createMockClient } from './mockClient';
 import { freshDB } from './db';
 import { inspector } from '../inspector';
 import { ApiError } from '../client';
-import { modelInput, quote } from '../../domain/engine';
+import { INTERNAL_KEYS, modelInput, quote } from '../../domain/engine';
 import { FEATURE_PRICES, MODELS, SAP_LPP } from '../../domain/seed';
 import { moveMilestone } from '../../domain/timeline';
 import { quarterOf } from '../../domain/cpLibrary';
@@ -292,6 +292,34 @@ describe('mock API', () => {
     expect(s.dir).toBe('up');
     await api.login('rahul');
     expect((await api.audit()).some((a) => /₹|930/.test(a.a + a.obj))).toBe(false);
+  });
+
+  it('Brands: Voltas has 5 models each with 1–3 approved specs and 2–4 revisions; quotes and costs are Costing only', async () => {
+    const api = mk();
+    for (const who of ['ritika', 'admin']) { await api.login(who); await expect(api.brands()).rejects.toMatchObject({ status: 403 }); await expect(api.brandSpecs('M-VL18')).rejects.toMatchObject({ status: 403 }); }
+    await api.login('vivek');
+    const list = await api.brands();
+    const voltas = list.find((b) => b.brand === 'Voltas')!;
+    expect(voltas.models.map((m) => m.id).sort()).toEqual(['M-VL12', 'M-VL18', 'M-VL18-5S', 'M-VL22', 'M-VL18-HC'].sort());
+    expect(list.filter((b) => b.brand !== 'Voltas' && b.approved > 0).length).toBeGreaterThanOrEqual(2);
+    for (const m of voltas.models) {
+      const specs = await api.brandSpecs(m.id);
+      expect(specs.length).toBeGreaterThanOrEqual(1);
+      expect(specs.length).toBeLessThanOrEqual(3);
+      expect(specs.map((x) => x.approvedOn)).toEqual(specs.map((x) => x.approvedOn).sort().reverse());
+      specs.filter((x) => x.rm.startsWith('REQ-25') || x.rm.startsWith('REQ-260')).forEach((x) => { expect(x.request.revisions.length).toBeGreaterThanOrEqual(2); expect(x.request.revisions.length).toBeLessThanOrEqual(4); });
+    }
+    expect((await api.brandSpecs('M-VL18')).some((x) => x.quote)).toBe(true);
+    await expect(api.brandSpecs('nope')).rejects.toMatchObject({ status: 404 });
+    for (const who of ['rahul', 'navdeep']) {
+      await api.login(who);
+      const specs = await api.brandSpecs('M-VL18');
+      const raw = JSON.stringify(specs);
+      expect(specs.some((x) => x.quote)).toBe(false);
+      expect(raw).not.toMatch(/"(cost|price|total|iEva|iCond)"\s*:/);
+      expect(raw).not.toMatch(/₹/);
+      specs.forEach((x) => { INTERNAL_KEYS.forEach((k) => expect(x.request.spec).not.toHaveProperty(k)); x.request.revisions.forEach((rv) => INTERNAL_KEYS.forEach((k) => expect(rv.spec).not.toHaveProperty(k))); });
+    }
   });
 
   it('a lead cannot approve the seeded 22K 5S INV while required fields are blank or a TBD has no owner', async () => {
