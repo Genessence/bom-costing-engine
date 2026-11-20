@@ -203,6 +203,13 @@ Source: `docs/amber/Sample_spec_sheet.xlsx` (not in git: it is Amber's customer 
 - Validation rules (warnings, never block): coil vs internal wall thickness; liquid line not smaller than gas line; pipe sizes vs service valves; EEV selected with no EEV part code; reverse valve on a Cool-only model; half load not equal to full load ÷ 2. Blockers: blank required fields, TBD without owner and due date.
 - Timeline defaults between milestones: +10, +7, +20, +10 (from the Schedule), then +7, +15, +30 (assumed).
 
+### Excel view and styled export: what differs from Amber's file
+- Layout, column widths, row heights, merges, fonts, fills, borders, alignment and the conditional format come from Amber's workbook via `scripts/extract-amber-layout.ts` (outputs gitignored). Without them the app uses a plain layout built from the template, without pictures.
+- Pictures: Amber uses Excel 365 "picture in cell" (rich values). The export writes them as drawing anchors over column C instead (older Excel and LibreOffice can't read rich values); in the app they render inside the cell.
+- Theme fonts and theme colours are written as their resolved names / RGB values, so a theme change in Excel won't restyle them.
+- The Change Point and New Part lists (B123:D128, B129:D134) have no columns for the new fields in Amber's sheet; the export writes one entry per row and grows the block past six rows (formulas are kept only where rows did not shift).
+- Not reproduced: data-validation dropdowns, print setup, comments, and per-character rich text inside a cell.
+
 ### Rules the real backend must keep (from the security review)
 - Redact per role on every response: internal `i*` keys (also in `specLog`), change-point `cost`, new-part `price`, `cpFactor`, prices and emails in `hist`.
 - Validate each spec value against its row: listed option, number/TBD/TBC, approved part code for the slot, Amber CBU base model. Wall thickness must be under half the tube OD.
