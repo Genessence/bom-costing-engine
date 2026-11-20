@@ -525,3 +525,8 @@ body:has(.scrim) .api-pill{right:auto;left:18px}
 .brand-name{font-size:17px;font-weight:600}
 .spec-acc{width:100%;background:none;border:0;border-bottom:1px solid var(--line-2);cursor:pointer;text-align:left;color:inherit;gap:8px;flex-wrap:wrap}
 .spec-acc:hover{background:var(--paper-2)}
+.cs-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.cs-item{border:1px solid var(--line-2);border-radius:var(--r-sm);padding:8px 10px;display:grid;gap:3px;background:var(--paper)}
+.cs-item.bad{border-color:#F0C9C1;background:var(--up-wash)}
+.cs-item.tbd{border-style:dashed}
+.cs-val{font-family:var(--mono,ui-monospace,Menlo,monospace);font-size:12.5px;word-break:break-word}

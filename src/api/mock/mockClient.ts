@@ -12,6 +12,7 @@ import { tracked } from '../inspector';
 import { getItem, matchPart, searchItems } from '../../domain/itemMaster';
 import { diffRevisions, snapshot } from '../../domain/revisions';
 import { quoteTemplate } from '../../domain/mail';
+import { autoCostingSpecs, CS_LABEL, sameContent, type CsKey } from '../../domain/costingSpecs';
 import { cpKey, quarterOf } from '../../domain/cpLibrary';
 import { freshDB, loadDB, requestDefaults, resetDB, saveDB, type DB } from './db';
 
@@ -78,7 +79,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
   const latency = opts.latency ?? ((fixed?: number) => fixed ?? 180 + Math.round(Math.random() * 420));
   let session: Person | null = null;
 
-  const audit = (who: string, a: string, obj: string) => DB.audit.unshift({ t: nowStamp(), who, a, obj });
+  const audit = (who: string, a: string, obj: string, costing?: boolean) => DB.audit.unshift({ t: nowStamp(), who, a, obj, ...(costing ? { costing: true } : {}) });
 
   function call<T>(method: string, path: string, fn: () => T, fixedMs?: number): Promise<T> {
     return tracked(method, path, async () => {
@@ -278,10 +279,16 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
           if (!INTERNAL.has(k)) throw new ApiError(400, k + ' is not an internal costing row');
           if (!isText(v)) throw new ApiError(400, 'Values must be text up to ' + MAX_TEXT + ' characters');
         });
+        const auto = autoCostingSpecs(r.spec);
         Object.entries(fields).forEach(([k, v]) => {
           if ((r.spec[k] ?? '') === v) return;
-          r.specLog.push({ t: nowStamp(), who: u.id, k, from: r.spec[k] ?? '', to: v });
+          const from = r.spec[k] ?? '';
+          r.specLog.push({ t: nowStamp(), who: u.id, k, from, to: v });
           r.spec[k] = v;
+          // Every override of the generated shorthand is audit-logged, visible to the costing team only.
+          const label = CS_LABEL[k as CsKey] ?? k;
+          if (!v.trim()) audit(u.id, 'Costing Specification reset to shorthand: ' + label, id + ' · ' + (from || '(blank)') + ' → ' + (auto[k as CsKey] ?? ''), true);
+          else if (!sameContent(v, auto[k as CsKey] ?? '')) audit(u.id, 'Costing Specification overridden: ' + label, id + ' · ' + (auto[k as CsKey] ?? '') + ' → ' + v, true);
         });
         audit(u.id, 'Updated internal costing summary', id);
         return out(r);
@@ -669,7 +676,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         return DB.outbox.map((m) => (m.costing ? { ...m, body: 'Quotation details are visible to the costing team only.', attachment: m.attachment ? { name: 'Quotation attachment (Costing only)', rows: 0 } : undefined } : m));
       }, 200),
 
-    audit: () => call('GET', '/api/audit?limit=50', () => { me(); return DB.audit; }, 200),
+    audit: () => call('GET', '/api/audit?limit=50', () => { const u = me(); return seesCosts(u.role) ? DB.audit : DB.audit.filter((a) => !a.costing); }, 200),
 
     resetDemo: () =>
       call('POST', '/api/admin/reset-demo', () => {

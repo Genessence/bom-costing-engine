@@ -19,6 +19,7 @@ import { useLoad } from '../../state/useLoad';
 import { UnitArt } from './UnitArt';
 import { historyFor, lastPrice } from '../../domain/cpLibrary';
 import { CompressorPrPanel } from './CompressorPr';
+import { CostingSpecsCard } from './CostingSpecsCard';
 
 const model = (id: string) => MODELS.find((m) => m.id === id)!;
 const WEIGHT_KEYS: WeightCode[] = ['CU', 'AL', 'ST', 'PL', 'RF'];
@@ -174,6 +175,8 @@ function Bench({ x }: { x: Request }) {
           <button className="btn primary" onClick={() => setDrawer(true)}>Save as version {vers.length + 1}</button>
         </div>
       </div>
+
+      <CostingSpecsCard x={x} c={c} />
 
       {!base ? <div className="note warn-note" style={{ marginBottom: 12 }}><b>No base model on this spec.</b> The whole chassis is priced from the spec rows, so there are no change points. Ask R&amp;D to pick the Amber CBU base model it was derived from.</div> : null}
       {c.self.missing.length ? <div className="note warn-note" style={{ marginBottom: 12 }} role="status"><b>Priced as zero:</b> {c.self.missing.map(specLabel).join(', ')} {c.self.missing.length > 1 ? 'have' : 'has'} no usable value on the spec{base ? ' or the base model' : ' and there is no base model to borrow from'}. The quote is too low until R&amp;D fills {c.self.missing.length > 1 ? 'them' : 'it'}.</div> : null}

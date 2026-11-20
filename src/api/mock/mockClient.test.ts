@@ -8,6 +8,7 @@ import { FEATURE_PRICES, MODELS, SAP_LPP } from '../../domain/seed';
 import { moveMilestone } from '../../domain/timeline';
 import { quarterOf } from '../../domain/cpLibrary';
 import { spikeFor, spikes } from '../../domain/pr';
+import { autoCostingSpecs, costingSpecRows } from '../../domain/costingSpecs';
 
 const mk = () => createMockClient({ db: freshDB(), persist: false, latency: () => 0 });
 const vl = MODELS.find((m) => m.id === 'M-VL18')!;
@@ -319,6 +320,34 @@ describe('mock API', () => {
       expect(raw).not.toMatch(/"(cost|price|total|iEva|iCond)"\s*:/);
       expect(raw).not.toMatch(/₹/);
       specs.forEach((x) => { INTERNAL_KEYS.forEach((k) => expect(x.request.spec).not.toHaveProperty(k)); x.request.revisions.forEach((rv) => INTERNAL_KEYS.forEach((k) => expect(rv.spec).not.toHaveProperty(k))); });
+    }
+  });
+
+  it('Costing Specification overrides are flagged and audit-logged for Costing only', async () => {
+    const api = mk();
+    await api.login('ritika');
+    await expect(api.saveInternal('REQ-2611-017-M1', { iEva: 'x' })).rejects.toMatchObject({ status: 403 });
+    await api.login('vivek');
+    const id = 'REQ-2611-017-M1';
+    const before = (await api.requests()).find((r) => r.id === id)!;
+    const auto = autoCostingSpecs(before.spec);
+    expect(costingSpecRows(before.spec).filter((r) => r.overridden)).toEqual([]);
+    await api.saveInternal(id, { iEva: auto.iEva.replace(/[\d.]+IGT/, '0.28IGT') });
+    const after = (await api.requests()).find((r) => r.id === id)!;
+    const row = costingSpecRows(after.spec).find((r) => r.k === 'iEva')!;
+    expect(row.overridden).toBe(true);
+    expect(row.mismatch).toMatch(/0.28 here/);
+    const log = (await api.audit()).find((a) => /overridden: Evaporator/.test(a.a))!;
+    expect(log).toMatchObject({ who: 'vivek', costing: true });
+    expect(log.obj).toMatch(/→ .*0\.28IGT/);
+    await api.saveInternal(id, { iEva: '' });
+    expect((await api.audit()).some((a) => /reset to shorthand: Evaporator/.test(a.a))).toBe(true);
+    for (const who of ['rahul', 'mahendra', 'sana']) {
+      await api.login(who);
+      expect((await api.audit()).some((a) => a.costing || /Costing Specification/.test(a.a))).toBe(false);
+      const r = (await api.requests()).find((q) => q.id === id)!;
+      INTERNAL_KEYS.forEach((k) => expect(r.spec).not.toHaveProperty(k));
+      expect(r.specLog.some((l) => INTERNAL_KEYS.includes(l.k))).toBe(false);
     }
   });
 

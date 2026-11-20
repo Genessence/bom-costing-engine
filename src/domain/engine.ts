@@ -2,6 +2,7 @@
    Quote = base model (chassis engine on the base model's spec)
          + change points (geometry deltas worked out by the engine, plus Costing's entries for manual rows)
          + new parts + "With cost impact" feature adders, then overheads, contingency and margin. */
+import { autoCostingSpecs } from './costingSpecs';
 import {
   APPROVED_PARTS, BASE_MODELS, COMMODITIES, FEATURES, IDU_CHASSIS, IDU_LINES, MODELS, NO_COST_FEATURES, ODU_CHASSIS,
   ODU_LINES, OVERHEADS, SAMPLE_22K_SPEC, SPEC_TEMPLATE, featureKey, tonLabel,
@@ -304,17 +305,9 @@ export function chassisCost(spec: Spec, fallback: Spec, R: LandedRates, lpp: Lpp
 
 /* ----- spec for a model (brand and base models) ----- */
 const SVC_PC: Record<string, string> = { '15.88': 'SVV-58-14', '12.7': 'SVV-12-14', '9.52': 'SVV-38-14' };
+/** Costing Specifications shorthand (rows 106–119), generated from the spec rows. See costingSpecs.ts. */
 export function internalSummary(spec: Spec): Spec {
-  const firstLen = String(spec.cdLen || '').split('/')[0].trim();
-  return {
-    iModel: spec.model ? spec.model.replace(/(\d)S\b/, '$1-STAR').replace(/INV$/i, 'SAC INV') : '',
-    iIdu: spec.iduCh || '', iOdu: spec.oduCh || '',
-    iEva: `${spec.evRows}, ${spec.evOd}mm, ${spec.evHp}HP, ${spec.evFpi}FPI, ${spec.evWall}IGT, ${spec.evLen}mm`,
-    iCond: `${spec.cdRows}, ${spec.cdOd}mm, ${spec.cdHp}HP, ${spec.cdFpi}FPI, ${spec.cdWall}IGT, ${firstLen}mm`,
-    iComp: spec.cpModel || '', iIfm: spec.ifmMake || '', iOfm: [spec.ofmMake, 'BLDC', spec.ofmModel].filter(Boolean).join(' '),
-    iEev: spec.eev || '', iCtl: spec.ctlOduMake || spec.ctlOduDesc || '', iSvc: spec.svc || '',
-    iRf: 'R32 ' + (spec.rfCharge || 'TBD') + (num(spec.rfCharge) > 0 && !/g/i.test(spec.rfCharge) ? ' g' : ''), iFan: '',
-  };
+  return { ...autoCostingSpecs(spec) };
 }
 export const modelOf = (id: string): Model | undefined => MODELS.find((m) => m.id === id);
 

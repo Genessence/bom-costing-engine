@@ -266,7 +266,7 @@ export interface Version extends SeedVersion {
 export type SimPct = Record<CommodityCode, number>;
 export interface Scenario { id: string; name: string; pct: SimPct; models: string[]; by: string; on: string }
 
-export interface AuditEvent { t: string; who: string; a: string; obj: string }
+export interface AuditEvent { t: string; who: string; a: string; obj: string; /** Costing-only entry (never sent to other roles). */ costing?: boolean }
 export interface MailRecord { t: string; to: string; ver: string }
 
 /* ----- engine outputs ----- */

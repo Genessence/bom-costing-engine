@@ -8,6 +8,7 @@ import { ExcelGrid, type ExcelGridHandle } from '../../components/sheet/ExcelGri
 import { useUiState } from '../../state/uiMemory';
 import { ChangeGrid, PartGrid } from './ListSections';
 import { RemarksPanel, RevisionsPanel, WhatChangedPanel } from './SpecSide';
+import { costingSpecRows } from '../../domain/costingSpecs';
 import { isChanged, liveChanges } from '../../domain/revisions';
 import type { CellMark } from '../../components/sheet/ExcelGrid';
 import {
@@ -373,6 +374,10 @@ function Sheet({ x }: { x: Request }) {
                 {check.warnings.map((w) => <CheckItem key={w.k + w.msg} k={w.k} sev="warn" msg={w.msg} onJump={jump} />)}
               </div>
             ) : <p className="small sub">No rule warnings.</p>}
+            {costs ? (() => { const fl = costingSpecRows(spec).filter((r) => r.mismatch || r.placeholder); return fl.length ? (
+              <div className="checks"><b className="small">Costing Specifications: {fl.length} to check <span className="chip warn">Costing only</span></b>
+                {fl.map((r) => <CheckItem key={'cs' + r.k} k={r.mismatch ? r.source[r.k === 'iEva' || r.k === 'iCond' ? 4 : 0] : r.k} sev="warn" msg={r.mismatch ?? r.label + ' has a TBD placeholder: ' + r.value} onJump={jump} />)}
+              </div>) : null; })() : null}
           </div></div>
           {nLive ? <div className="note" role="status"><b>{nLive} field{nLive > 1 ? 's' : ''} changed since {x.revisions.length ? 'Rev ' + x.revisions[x.revisions.length - 1].n : 'the request was logged'}.</b> Highlighted in yellow; hover a cell for from → to, who and when. Updates live.</div> : null}
           <RemarksPanel x={x} selKey={selKey} canPost={role !== 'admin'} costing={costs} onJump={(k) => jump(k)}
