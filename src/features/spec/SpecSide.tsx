@@ -6,6 +6,7 @@ import { specLabel } from '../../domain/engine';
 import { diffCount, diffRevisions } from '../../domain/revisions';
 import { BASE_MODELS } from '../../domain/seed';
 import type { Request } from '../../domain/types';
+import { whatChanged } from '../../domain/whatChanged';
 import { useToast } from '../../state/toasts';
 
 const show = (k: string, v: string) => (k === 'baseModel' ? BASE_MODELS.find((b) => b.id === v)?.code ?? v : v) || '(blank)';
@@ -91,6 +92,29 @@ export function RemarksPanel({ x, selKey, canPost, costing, onJump, onPosted }: 
           {costing ? <p className="small muted" style={{ margin: '4px 0 0' }}>Remarks that mention prices or costs stay with the costing team automatically.</p> : null}
         </div>
       ) : null}
+    </div></div>
+  );
+}
+
+const KIND_ICON = { status: '●', revision: '◆', edit: '✎', remark: '💬' } as const;
+export function WhatChangedPanel({ x, onJump }: { x: Request; onJump(k: string): void }) {
+  const [all, setAll] = useState(false);
+  const ev = whatChanged(x);
+  const shown = all ? ev : ev.slice(0, 8);
+  return (
+    <div className="panel"><div className="panel-h"><h3>What changed</h3><span className="chip">{ev.length}</span></div><div className="panel-b">
+      {ev.length ? <ul className="wc-list">
+        {shown.map((e, i) => (
+          <li key={i} className={'wc-' + e.kind}>
+            <span className="wc-ic" aria-hidden="true">{KIND_ICON[e.kind]}</span>
+            <div><div className="small"><b>{e.title}</b> <span className="muted">{e.t}, {person(e.who).name}</span></div>
+              {e.detail.length ? <ul className="wc-det">{e.detail.slice(0, 6).map((d, j) => <li key={j} className="small sub">{d}</li>)}{e.detail.length > 6 ? <li className="small muted">and {e.detail.length - 6} more</li> : null}</ul> : null}
+              {e.key && e.key !== 'changes' && e.key !== 'parts' ? <button className="linkish small" onClick={() => onJump(e.key!)}>Show in sheet</button> : null}
+            </div>
+          </li>
+        ))}
+      </ul> : <p className="small muted" style={{ margin: 0 }}>Nothing yet.</p>}
+      {ev.length > 8 ? <button className="btn sm ghost" onClick={() => setAll((a) => !a)} aria-expanded={all}>{all ? 'Show fewer' : 'Show all ' + ev.length}</button> : null}
     </div></div>
   );
 }

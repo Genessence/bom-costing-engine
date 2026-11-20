@@ -13,7 +13,7 @@ import type { PrLine } from '../../domain/pr';
 import { emailOf } from '../../domain/seed';
 
 /** v4: requests hold several request-models (REQ-…-M1), routed to an R&D head's team. */
-export const STORE_KEY = 'bom-costing-poc-v5';
+export const STORE_KEY = 'bom-costing-poc-v6';
 
 export interface DB {
   manual: RateSnapshot;
@@ -115,7 +115,12 @@ export function freshDB(): DB {
     const t1 = '2026-11-09 16:40', t2 = '2026-11-10 12:15';
     const r1 = snapshot({ ...vl, spec: { ...vl.spec, iseer: '5.1', cdFpi: '18', noise: '42' } }, 1, vl.assignee, t1, 'First submission');
     vl.revisions = [r1];
-    vl.hist.splice(2, 0, { t: '2026-11-10 10:05', who: 'mahendra', a: 'Returned spec to R&D', n: 'ISEER below 5.2 for a 5-star; recheck the condenser FPI' });
+    // Seeded history is rebuilt to match the revisions: Rev 1 submitted, returned, Rev 2 resubmitted.
+    vl.hist = vl.hist.filter((h) => h.a !== 'Submitted spec sheet');
+    vl.hist.push({ t: t1, who: vl.assignee, a: 'Submitted spec Rev 1', n: '' },
+      { t: '2026-11-10 10:05', who: 'mahendra', a: 'Returned spec to R&D', n: 'ISEER below 5.2 for a 5-star; recheck the condenser FPI' },
+      { t: t2, who: vl.assignee, a: 'Submitted spec Rev 2', n: 'Resubmitted after review' });
+    vl.hist.sort((a, b) => a.t.localeCompare(b.t));
     [['iseer', '5.1', vl.spec.iseer ?? ''], ['cdFpi', '18', vl.spec.cdFpi ?? ''], ['noise', '42', vl.spec.noise ?? '']].forEach(([k, from, to], i) => {
       vl.specLog.push({ t: '2026-11-10 11:' + (40 + i * 5), who: vl.assignee!, k, from, to });
     });

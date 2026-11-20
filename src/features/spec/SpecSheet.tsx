@@ -7,7 +7,7 @@ import { getLayout } from '../../domain/amber/layout';
 import { ExcelGrid, type ExcelGridHandle } from '../../components/sheet/ExcelGrid';
 import { useUiState } from '../../state/uiMemory';
 import { ChangeGrid, PartGrid } from './ListSections';
-import { RemarksPanel, RevisionsPanel } from './SpecSide';
+import { RemarksPanel, RevisionsPanel, WhatChangedPanel } from './SpecSide';
 import { isChanged, liveChanges } from '../../domain/revisions';
 import type { CellMark } from '../../components/sheet/ExcelGrid';
 import {
@@ -375,6 +375,7 @@ function Sheet({ x }: { x: Request }) {
           <RemarksPanel x={x} selKey={selKey} canPost={role !== 'admin'} costing={costs} onJump={(k) => jump(k)}
             onPosted={(r) => patch({ requests: data.requests.map((q) => (q.id === r.id ? r : q)) })} />
           <RevisionsPanel x={x} />
+          <WhatChangedPanel x={x} onJump={(k) => jump(k)} />
           {costs ? (
             <div className="panel"><div className="panel-h"><h3>Quote at current rates</h3><Link className="small" to={'/costing/' + x.id}>Workbench</Link></div><div className="panel-b">
               <div className="kpi" style={{ padding: 0 }}><div className="v num">{fmt.inr(live.total)}</div><div className="f">per set · base {fmt.inr(live.baseCost)} · changes {fmt.inr(live.changeTotal)} · parts {fmt.inr(live.partsTotal)} · features {fmt.inr(live.featureTotal)}</div></div>
