@@ -55,7 +55,10 @@ function toSpec(r: SpecRowDef, raw: Cell, out: Spec) {
   out[r.k] = v;
 }
 
-export function parseAmberSheet(rows: Rows): ParsedSheet {
+/** Reports, for each sheet row, the spec keys its value cell holds (used by the Excel view to tie cells to fields). */
+export type RowCallback = (rowIndex: number, keys: string[], mode: 'main' | 'internal' | 'changes' | 'parts') => void;
+
+export function parseAmberSheet(rows: Rows, onRow?: RowCallback): ParsedSheet {
   const spec: Spec = {};
   const changes: ChangePoint[] = [];
   const parts: NewPart[] = [];
@@ -63,7 +66,7 @@ export function parseAmberSheet(rows: Rows): ParsedSheet {
   let mode: 'main' | 'internal' | 'changes' | 'parts' = 'main';
   let group = '';
   let mapped = 0;
-  rows.forEach((row) => {
+  rows.forEach((row, ri) => {
     const B = str(row[1]), D = str(row[3]), E = row[4];
     const nb = norm(B);
     if (nb.startsWith('costingspecifications')) { mode = 'internal'; return; }
@@ -72,6 +75,7 @@ export function parseAmberSheet(rows: Rows): ParsedSheet {
       const v = str(E);
       const m = BASE_MODELS.find((x) => norm(x.id) === norm(v) || norm(x.code) === norm(v) || norm(x.name) === norm(v));
       spec.baseModel = m ? m.id : '';
+      onRow?.(ri, ['baseModel'], mode);
       if (v && !m) unmapped.push('Base Model "' + v + '" (not an Amber CBU model in the master)');
       mapped++;
       return;
@@ -79,11 +83,13 @@ export function parseAmberSheet(rows: Rows): ParsedSheet {
     if (nb.startsWith('changepointlist')) { mode = 'changes'; return; }
     if (nb.startsWith('newpartlist')) { mode = 'parts'; return; }
     if (mode === 'changes') {
+      onRow?.(ri, [], mode);
       const [f, a, b, c] = [3, 4, 5, 6].map((i) => str(row[i]));
       if (f || a || b) changes.push({ id: 'XL-' + (changes.length + 1), label: f, from: a, to: b, cost: c && !isNaN(num(c)) ? num(c) : null });
       return;
     }
     if (mode === 'parts') {
+      onRow?.(ri, [], mode);
       const [pc, desc, make, qty, price] = [3, 4, 5, 6, 7].map((i) => str(row[i]));
       if (pc || desc) parts.push({ id: 'XL-' + (parts.length + 1), pc, desc, make, qty: num(qty) > 0 ? num(qty) : 1, price: price && !isNaN(num(price)) ? num(price) : null });
       return;
@@ -91,14 +97,14 @@ export function parseAmberSheet(rows: Rows): ParsedSheet {
     if (mode === 'internal') {
       if (!B) return;
       const r = INTERNAL.get(nb);
-      if (r) { spec[r.k] = str(E); mapped++; } else if (str(E)) unmapped.push(B);
+      if (r) { spec[r.k] = str(E); mapped++; onRow?.(ri, [r.k], mode); } else if (str(E)) unmapped.push(B);
       return;
     }
     if (B) group = B;
     if (!B && !D) return;
     const key = D ? norm(group) + '|' + norm(D) : nb + '|';
     const defs = MAIN.get(key);
-    if (defs) { defs.forEach((r) => toSpec(r, E, spec)); mapped++; return; }
+    if (defs) { defs.forEach((r) => toSpec(r, E, spec)); mapped++; onRow?.(ri, defs.map((d) => d.k), mode); return; }
     if (norm(B).endsWith('picture')) return; // pictures are uploaded in the app, not read from cells
     if (str(E)) unmapped.push(D ? group + ' / ' + D : B);
   });
@@ -111,7 +117,7 @@ export function parseAmberSheet(rows: Rows): ParsedSheet {
 }
 
 /** Spec value → sheet value, in Amber's notation. */
-function toSheet(k: string, spec: Spec): Cell {
+export function toSheet(k: string, spec: Spec): Cell {
   const v = spec[k] ?? '';
   if (v === '') return '';
   const n = Number(v);
@@ -127,6 +133,13 @@ function toSheet(k: string, spec: Spec): Cell {
     // Part codes and other text stay text, so codes like 000123456 keep their leading zeros.
     default: return rowDef(k)?.kind === 'num' && /^-?\d*\.?\d+$/.test(v) && !isNaN(n) ? n : v;
   }
+}
+
+/** Typed cell text → the spec fields of that row (e.g. "7mm+0.21" → OD and wall). */
+export function fromCell(keys: string[], text: string): Spec {
+  const out: Spec = {};
+  keys.forEach((k) => { const d = ALL_ROWS.find((r) => r.k === k); if (d) toSpec(d, text, out); });
+  return out;
 }
 
 export interface ExportOptions { customer: boolean }

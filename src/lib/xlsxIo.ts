@@ -1,7 +1,6 @@
 /* File in / file out for Amber spec sheets. SheetJS is loaded on demand so it stays out of the main bundle. */
-import { exportAmberSheet, parseAmberSheet, type ParsedSheet } from '../domain/amberXlsx';
-import type { ChangePoint, NewPart, Spec } from '../domain/types';
-import { MAX_ROWS, rowsToBook, sheetRows } from './xlsxRows';
+import { parseAmberSheet, type ParsedSheet } from '../domain/amberXlsx';
+import { MAX_ROWS, sheetRows } from './xlsxRows';
 
 export const MAX_XLSX_BYTES = 5 * 1024 * 1024;
 const SHEET = 'SAC INV Specs';
@@ -25,11 +24,4 @@ export async function readAmberFile(file: File): Promise<ParsedSheet & { sheet: 
     parts: parsed.parts.slice(0, 60).map((p) => ({ ...p, pc: cap(p.pc), desc: cap(p.desc), make: cap(p.make), qty: Math.min(999, p.qty) })),
     spec: Object.fromEntries(Object.entries(parsed.spec).map(([k, v]) => [k, cap(v)])),
   };
-}
-
-export async function downloadAmberFile(spec: Spec, changes: ChangePoint[], parts: NewPart[], customer: boolean, fileBase: string) {
-  const X = await import('xlsx');
-  const wb = rowsToBook(X, exportAmberSheet(spec, changes, parts, { customer }), SHEET);
-  const safe = fileBase.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 60) || 'spec';
-  X.writeFile(wb, `BOM_Costing_${safe}${customer ? '_customer' : '_internal'}.xlsx`);
 }

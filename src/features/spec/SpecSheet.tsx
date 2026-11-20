@@ -2,15 +2,20 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../api';
 import { busyLabel, Loaded, person, StatusPill } from '../../components/ui';
-import { diffSpecs } from '../../domain/amberXlsx';
+import { diffSpecs, fromCell } from '../../domain/amberXlsx';
+import { getLayout } from '../../domain/amber/layout';
+import { ExcelGrid, type ExcelGridHandle } from '../../components/sheet/ExcelGrid';
+import { useUiState } from '../../state/uiMemory';
+import { ChangeGrid, PartGrid } from './ListSections';
 import {
-  ALL_ROWS, computedValue, internalSummary, isTbd, partFill, quote, rowVisible, specLabel, validateSpec, type SpecRowDef,
+  ALL_ROWS, computedValue, INTERNAL_KEYS, internalSummary, isTbd, partFill, quote, rowDef, rowVisible, specLabel, validateSpec, type SpecRowDef,
 } from '../../domain/engine';
 import { fmt } from '../../domain/format';
 import { canEditSpec, seesCosts } from '../../domain/permissions';
 import { BASE_MODELS, ENGINEERS, MODELS, PART_SLOT_NAME, PEOPLE, ROLES, SPEC_TEMPLATE } from '../../domain/seed';
 import type { ApprovedPart, ChangePoint, NewPart, Request, Spec, SpecSectionDef, TbdMeta } from '../../domain/types';
-import { downloadAmberFile, readAmberFile } from '../../lib/xlsxIo';
+import { readAmberFile } from '../../lib/xlsxIo';
+import { downloadStyledXlsx } from '../../lib/styledXlsx';
 import { useSession, useUser } from '../../state/session';
 import { useToast } from '../../state/toasts';
 import { useLoad } from '../../state/useLoad';
@@ -61,6 +66,9 @@ function Sheet({ x }: { x: Request }) {
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const gridRef = useRef<ExcelGridHandle>(null);
+  const [view, setView] = useUiState<'excel' | 'form'>('specView', () => 'excel');
+  const layout = getLayout();
 
   const spec: Spec = useMemo(() => {
     const s = { ...x.spec, ...draft, ...internal };
@@ -87,6 +95,9 @@ function Sheet({ x }: { x: Request }) {
   }, [dirty]);
   const leave = (to: string) => { if (!dirty || window.confirm('You have ' + (n + nInternal) + ' unsaved change' + (n + nInternal > 1 ? 's' : '') + ' on this spec. Leave without saving?')) nav(to); };
   const jump = (k: string, target?: string) => {
+    // TBD owner / due date controls live in the Form view; everything else jumps to its cell in the Excel view.
+    if (view === 'excel' && !target && gridRef.current?.focusKey(k)) return;
+    if (view === 'excel') { setView('form'); requestAnimationFrame(() => { if (!jumpTo(k, target)) toast(specLabel(k) + ' is hidden for this model type.', true); }); return; }
     if (jumpTo(k, target)) return;
     toast(specLabel(k) + ' is hidden for this model type. Change the Type, or clear it in the hidden rows.', true);
   };
@@ -97,6 +108,17 @@ function Sheet({ x }: { x: Request }) {
     return next;
   });
   const editMany = (vals: Record<string, string>) => Object.entries(vals).forEach(([k, v]) => edit(k, v));
+  const setInternalKey = (k: string, v: string) => setInternal((d) => { const nx = { ...d }; if (v !== (x.spec[k] ?? '')) nx[k] = v; else delete nx[k]; return nx; });
+  /** A cell typed in the Excel view: converts Amber's notation ("7mm+0.21", "950 MM") back into the fields. */
+  const onCellEdit = (keys: string[], text: string) => {
+    const k = keys[0];
+    if ((INTERNAL_KEYS as string[]).includes(k)) { setInternalKey(k, text); return; }
+    if (k === 'baseModel') { edit('baseModel', text); return; }
+    const d = rowDef(k);
+    if (d?.kind === 'part' && d.slot) { editMany({ [k]: text, ...partFill(d.slot, text) }); return; }
+    if (d && (d.kind === 'choice' || d.kind === 'yn' || d.kind === 'yno' || d.kind === 'text')) { edit(k, text); return; }
+    editMany(fromCell(keys, text));
+  };
   const setTbdMeta = (k: string, meta: TbdMeta | null) => setTbd((t) => ({ ...t, [k]: meta }));
 
   const patchOut = () => ({
@@ -180,7 +202,7 @@ function Sheet({ x }: { x: Request }) {
   };
   const exportFile = async (customer: boolean) => {
     setBusy('export');
-    try { await downloadAmberFile(spec, curChanges, curParts, customer, m.code + '_' + x.id); toast((customer ? 'Customer' : 'Internal') + ' spec sheet downloaded'); }
+    try { await downloadStyledXlsx({ layout, spec, changes: curChanges, parts: curParts, customer, pics: x.pics, fileBase: m.code + '_' + x.id }); toast((customer ? 'Customer' : 'Internal') + ' spec sheet downloaded in Amber\'s layout'); }
     catch (e) { toast((e as Error).message, true); }
     setBusy(null);
   };
@@ -225,9 +247,27 @@ function Sheet({ x }: { x: Request }) {
         {n ? <button className="btn sm primary" onClick={save} disabled={!!busy}>Save</button> : null}
         {nInternal ? <button className="btn sm primary" onClick={saveInternal} disabled={!!busy}>Save summary</button> : null}
         <button className="btn sm ghost" onClick={() => { resetDrafts(); setInternal({}); }}>Discard</button></div> : null}
-      <div className="grid g-main spec-layout">
+      <div className={'grid g-main spec-layout ' + (view === 'excel' ? 'xlview' : '')}>
         <div className="panel"><div className="panel-b">
-          {sections.map((sec) => {
+          <div className="view-tabs row-x" role="tablist" aria-label="Spec view">
+            <div className="seg">
+              <button role="tab" aria-selected={view === 'excel'} className={view === 'excel' ? 'on' : ''} onClick={() => setView('excel')}>Excel view</button>
+              <button role="tab" aria-selected={view === 'form'} className={view === 'form' ? 'on' : ''} onClick={() => setView('form')}>Form view</button>
+            </div>
+            <span className="spacer"></span>
+            {view === 'excel' ? <span className="small muted">{layout.fallback ? 'Template layout (Amber\'s workbook layout is not on this machine).' : 'Amber\'s SAC INV Specs layout.'} {editable ? 'Click a cell and type; Enter, Tab and arrows move; paste a column to fill down.' : ''}</span> : null}
+          </div>
+          {view === 'excel' ? (<>
+            {editable ? <details className="pic-details"><summary className="small">Model pictures: replace the IDU, ODU or Remote picture for this model (the other pictures are Amber's defaults)</summary>
+              <Pictures x={x} editable={editable} onChange={onPicture} /></details> : null}
+            <ExcelGrid ref={gridRef} layout={layout} spec={spec} pics={x.pics} editable={editable} showInternal={costs} internalEditable={costs} parts={data.parts}
+              label={'Spec sheet ' + (spec.model || m.code)}
+              changed={new Set([...Object.keys(draft), ...Object.keys(internal), ...(draft.evOd != null ? ['evWall'] : []), ...(draft.cdOd != null ? ['cdWall'] : [])])}
+              warn={Object.fromEntries(check.warnings.map((w) => [w.k, w.msg]))}
+              onEdit={onCellEdit}
+              changes={<ChangeGrid rows={live.changeRows} list={curChanges} editable={editable} costs={costs} onChange={setChanges} />}
+              newParts={<PartGrid rows={live.partRows} list={curParts} editable={editable} costs={costs} onChange={setParts} />} />
+          </>) : sections.map((sec) => {
             if (sec.kind === 'pictures') return <Pictures key={sec.id} x={x} editable={editable} onChange={onPicture} />;
             if (sec.kind === 'base') {
               return <BaseSection key={sec.id} sec={sec} spec={spec} editable={editable} costs={costs} draft={draft} edit={edit}
@@ -255,7 +295,7 @@ function Sheet({ x }: { x: Request }) {
                       warn={check.warnings.find((w) => w.k === rw.k)?.msg} missingPart={rw.kind === 'part' && !val}
                       tbd={tbdNow[rw.k]} parts={data.parts} editable={editable}
                       onChange={(v) => {
-                        if (isInternal) { setInternal((d) => { const nx = { ...d }; if (v !== (x.spec[rw.k] ?? '')) nx[rw.k] = v; else delete nx[rw.k]; return nx; }); return; }
+                        if (isInternal) { setInternalKey(rw.k, v); return; }
                         if (rw.kind === 'part' && rw.slot) { editMany({ [rw.k]: v, ...partFill(rw.slot, v) }); return; }
                         edit(rw.k, v);
                       }}
@@ -384,9 +424,6 @@ function BaseSection(p: {
   changes: ChangePoint[]; parts: NewPart[]; setChanges(c: ChangePoint[]): void; setParts(p: NewPart[]): void;
 }) {
   const { spec, editable, costs } = p;
-  const auto = p.rows.filter((r) => r.auto);
-  const updChange = (i: number, q: Partial<ChangePoint>) => p.setChanges(p.changes.map((c, j) => (j === i ? { ...c, ...q } : c)));
-  const updPart = (i: number, q: Partial<NewPart>) => p.setParts(p.parts.map((c, j) => (j === i ? { ...c, ...q } : c)));
   const base = BASE_MODELS.find((b) => b.id === spec.baseModel);
   return (
     <div className="spec-sec">
@@ -407,50 +444,11 @@ function BaseSection(p: {
       </div>
 
       <div className="sub-h">Change Point List</div>
-      <div style={{ overflowX: 'auto' }}>
-        <table className="tbl"><thead><tr><th>Field changed</th><th>From (base)</th><th>To</th>{costs ? <th className="r">Cost effect</th> : null}{editable ? <th><span className="sr-only">Remove</span></th> : null}</tr></thead><tbody>
-          {auto.map((r) => (
-            <tr key={r.id}><td>{r.label} <span className="chip">From the spec</span></td><td className="muted">{r.from}</td><td><b>{r.to}</b></td>
-              {costs ? <td className={'r num ' + (r.effect > 0 ? 'diff-up' : r.effect < 0 ? 'diff-dn' : '')}>{r.effect >= 0 ? '+' : '−'}{fmt.inr(Math.abs(r.effect))}</td> : null}{editable ? <td></td> : null}</tr>
-          ))}
-          {p.changes.map((c, i) => {
-            const row = p.rows.find((r) => r.id === c.id);
-            return (
-              <tr key={c.id}>
-                <td>{editable ? <input className="inp sm" aria-label={'Change point ' + (i + 1) + ' field'} value={c.label} onChange={(e) => updChange(i, { label: e.target.value })} /> : c.label}</td>
-                <td>{editable ? <input className="inp sm" aria-label={'Change point ' + (i + 1) + ' from'} value={c.from} onChange={(e) => updChange(i, { from: e.target.value })} /> : <span className="muted">{c.from}</span>}</td>
-                <td>{editable ? <input className="inp sm" aria-label={'Change point ' + (i + 1) + ' to'} value={c.to} onChange={(e) => updChange(i, { to: e.target.value })} /> : <b>{c.to}</b>}</td>
-                {costs ? <td className="r num">{row?.priced ? (row.effect >= 0 ? '+' : '−') + fmt.inr(Math.abs(row.effect)) : <span className="small warn-t">Costing to enter</span>}</td> : null}
-                {editable ? <td className="r"><button className="btn sm ghost" aria-label={'Remove change point ' + (c.label || i + 1)} onClick={() => p.setChanges(p.changes.filter((_, j) => j !== i))}>Remove</button></td> : null}
-              </tr>
-            );
-          })}
-          {!auto.length && !p.changes.length ? <tr><td colSpan={5} className="small muted">{base ? 'Same as the base model so far.' : 'Pick a base model to list what changes.'}</td></tr> : null}
-        </tbody></table>
-      </div>
-      {editable ? <button className="btn sm" style={{ margin: '8px 10px' }} onClick={() => p.setChanges([...p.changes, { id: 'CP-' + uid(), label: '', from: '', to: '' }])}>Add change point</button> : null}
-      <p className="small muted" style={{ margin: '4px 10px 0' }}>Rows marked "From the spec" are found by comparing the coil, pipe, chassis and part-code rows with the base model; the engine prices them. Other rows are priced by Costing.</p>
+      <ChangeGrid rows={p.rows} list={p.changes} editable={editable} costs={costs} onChange={p.setChanges} />
+      <p className="small muted" style={{ margin: '4px 10px 0' }}>Rows marked "From the spec" are found by comparing the coil, pipe, chassis and part-code rows with the base model; the engine prices them. Other rows are priced by Costing. Paste rows copied from Excel (Field, From, To).</p>
 
       <div className="sub-h">New Part List</div>
-      <div style={{ overflowX: 'auto' }}>
-        <table className="tbl"><thead><tr><th>Part code</th><th>Description</th><th>Make</th><th className="r">Qty</th>{costs ? <th className="r">Price</th> : null}{editable ? <th><span className="sr-only">Remove</span></th> : null}</tr></thead><tbody>
-          {p.parts.map((q, i) => {
-            const row = p.partRows.find((r) => r.id === q.id);
-            return (
-              <tr key={q.id}>
-                <td>{editable ? <input className="inp sm" aria-label={'New part ' + (i + 1) + ' code'} value={q.pc} onChange={(e) => updPart(i, { pc: e.target.value })} /> : q.pc || <span className="small warn-t">No code</span>}</td>
-                <td>{editable ? <input className="inp sm" aria-label={'New part ' + (i + 1) + ' description'} value={q.desc} onChange={(e) => updPart(i, { desc: e.target.value })} /> : q.desc}</td>
-                <td>{editable ? <input className="inp sm" aria-label={'New part ' + (i + 1) + ' make'} value={q.make} onChange={(e) => updPart(i, { make: e.target.value })} /> : q.make}</td>
-                <td className="r">{editable ? <input className="inp sm num" style={{ width: 64 }} aria-label={'New part ' + (i + 1) + ' quantity'} inputMode="numeric" value={String(q.qty)} onChange={(e) => updPart(i, { qty: Math.min(999, Math.max(1, Number(e.target.value.replace(/\D/g, '')) || 1)) })} /> : q.qty}</td>
-                {costs ? <td className="r num">{row && row.source !== 'missing' ? fmt.inr(row.cost) : <span className="small warn-t">No LPP</span>}</td> : null}
-                {editable ? <td className="r"><button className="btn sm ghost" aria-label={'Remove new part ' + (q.desc || i + 1)} onClick={() => p.setParts(p.parts.filter((_, j) => j !== i))}>Remove</button></td> : null}
-              </tr>
-            );
-          })}
-          {!p.parts.length ? <tr><td colSpan={6} className="small muted">No new parts.</td></tr> : null}
-        </tbody></table>
-      </div>
-      {editable ? <button className="btn sm" style={{ margin: '8px 10px' }} onClick={() => p.setParts([...p.parts, { id: 'NP-' + uid(), pc: '', desc: '', make: '', qty: 1 }])}>Add new part</button> : null}
+      <PartGrid rows={p.partRows} list={p.parts} editable={editable} costs={costs} onChange={p.setParts} />
       <p className="small muted" style={{ margin: '4px 10px 0' }}>Bought-out slots priced from the approved-parts master: {Object.values(PART_SLOT_NAME).join(', ')}.</p>
     </div>
   );

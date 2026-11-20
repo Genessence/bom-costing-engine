@@ -76,7 +76,15 @@ export type KRating = '12K' | '18K' | '22K';
 /** Change point: something that differs from the base model. Auto rows come from the spec; manual rows are added by R&D. */
 export interface ChangePoint { id: string; label: string; from: string; to: string; cost?: number | null }
 /** New part that the base model does not have. `price` is set by Costing; otherwise the SAP LPP of `pc` is used. */
-export interface NewPart { id: string; pc: string; desc: string; make: string; qty: number; price?: number | null }
+export type PartMatch = 'matched' | 'code' | 'unmatched' | 'unknown-code';
+export type PartMaterial = 'Copper' | 'Aluminium' | 'Steel' | 'Plastic' | 'Other';
+export interface NewPart {
+  id: string; pc: string; desc: string; make: string; qty: number; price?: number | null;
+  /** R&D's physical description, used to estimate a cost when the part isn't in the SAP item master. */
+  size?: string; blank?: string; weight?: number | null; material?: PartMaterial | '';
+  /** Result of the last SAP item-master check (set by the server). Never blocks submit, approve or costing. */
+  match?: PartMatch; matchName?: string; checkedAt?: string;
+}
 
 export interface CoilDefaults {
   evRows: string; evHp: number; evLen: number; evFpi: number; evWall: number;
@@ -284,7 +292,7 @@ export interface ChassisResult {
   missing: string[];
 }
 export interface ChangeRow extends ChangePoint { auto: boolean; effect: number; priced: boolean; k?: string }
-export interface PartRow extends NewPart { unitPrice: number; cost: number; source: 'costing' | 'lpp' | 'missing' }
+export interface PartRow extends NewPart { unitPrice: number; cost: number; source: 'costing' | 'lpp' | 'estimate' | 'missing' }
 export interface FeatureRow { k: FeatureKey; label: string; cost: number }
 
 export interface QuoteOptions {

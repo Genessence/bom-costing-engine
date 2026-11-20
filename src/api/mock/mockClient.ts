@@ -34,6 +34,7 @@ const PIC_SLOTS: PicSlot[] = ['idu', 'odu', 'remote'];
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_TEXT;
 const own = <T extends object>(o: T, k: unknown): k is keyof T => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
 const MONEY_NOTE = /₹|@/;
+const MATERIALS = ['Copper', 'Aluminium', 'Steel', 'Plastic', 'Other'];
 
 /** A new value must fit its row: a listed option, a number (or TBD/TBC), an approved part code, an Amber CBU base model. Blank is always allowed. */
 function valueError(k: string, v: string): string | null {
@@ -120,13 +121,19 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
     return list.map((p, i) => {
       const x = p as Partial<NewPart>;
       if (!isText(x.pc) || !isText(x.desc) || !isText(x.make)) throw new ApiError(400, 'New part ' + (i + 1) + ': part code, description and make must be text');
-      if (!x.pc.trim() && !x.desc.trim()) throw new ApiError(400, 'New part ' + (i + 1) + ': enter a part code or a description');
+      if (!x.desc.trim()) throw new ApiError(400, 'New part ' + (i + 1) + ': a description is required');
+      if ((x.size != null && !isText(x.size)) || (x.blank != null && !isText(x.blank))) throw new ApiError(400, 'New part ' + (i + 1) + ': size and blank size must be text');
+      if (x.weight != null && (typeof x.weight !== 'number' || !Number.isFinite(x.weight) || x.weight < 0 || x.weight > 1000)) throw new ApiError(400, 'New part ' + (i + 1) + ': weight must be a number of kg');
+      if (x.material && !MATERIALS.includes(x.material)) throw new ApiError(400, 'New part ' + (i + 1) + ': unknown material');
       const qty = Number(x.qty);
       if (!Number.isFinite(qty) || qty <= 0 || qty > 999) throw new ApiError(400, 'New part ' + (i + 1) + ': quantity must be between 1 and 999');
       const id = isText(x.id) && x.id ? x.id : 'NP-' + Date.now().toString(36) + i;
       const old = prev.find((q) => q.id === id);
       const pc = x.pc.trim();
-      return { id, pc, desc: x.desc.trim(), make: x.make.trim(), qty, price: old && old.pc === pc ? old.price ?? null : null };
+      return {
+        id, pc, desc: x.desc.trim(), make: x.make.trim(), qty, price: old && old.pc === pc ? old.price ?? null : null,
+        size: (x.size ?? '').trim(), blank: (x.blank ?? '').trim(), weight: x.weight ?? null, material: x.material ?? '',
+      };
     });
   }
 

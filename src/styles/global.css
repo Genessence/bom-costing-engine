@@ -424,3 +424,47 @@ body:has(.scrim) .api-pill{right:auto;left:18px}
 .chip-x{display:inline-flex;align-items:center;gap:2px;padding:3px 9px;border-radius:999px;border:1px solid var(--pine-3);background:var(--mint-wash);color:var(--pine);font-size:12px;cursor:pointer}
 .chip-x:hover{background:#fff}
 .head-card.on{border-color:var(--pine);background:var(--mint-wash)}
+
+/* ----- Excel view of Amber's sheet ----- */
+.xl-scroll{overflow:auto;max-height:78vh;border:1px solid var(--line);border-radius:var(--r-sm);background:#fff}
+.xl{position:relative;min-width:max-content;outline:none;color:#000}
+.xl:focus-visible .xl-c.on{outline:2px solid #107C41;outline-offset:-2px;z-index:3}
+.xl-grid{display:grid;position:relative}
+.xl-ch,.xl-rn{background:#F3F3F3;color:#666;font:11px/1 "Segoe UI",Arial,sans-serif;display:flex;align-items:center;justify-content:center;border-right:1px solid #DADADA;border-bottom:1px solid #DADADA;position:sticky;left:0;z-index:2}
+.xl-ch{position:sticky;top:0;z-index:4}
+.xl-c{display:flex;overflow:hidden;padding:0 4px;box-shadow:inset -1px -1px 0 #E6E6E6;position:relative;min-width:0;line-height:1.15;cursor:cell}
+.xl-c .xl-t{overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.xl-c.on{outline:2px solid #107C41;outline-offset:-2px;z-index:3}
+.xl-c.ed:hover{background-image:linear-gradient(rgba(16,124,65,.06),rgba(16,124,65,.06))}
+.xl-c.chg{background:#FBE3D1 !important;color:#7A3A12 !important}
+.xl-c.mk{background:#FFF2CC !important;box-shadow:inset 0 0 0 2px #E0A800}
+.xl-c.tbd{color:#9A6A08 !important;font-style:italic}
+.xl-c.wrn::after{content:"";position:absolute;top:0;right:0;border-style:solid;border-width:0 7px 7px 0;border-color:transparent #D13438 transparent transparent}
+.xl-c.int{background-image:repeating-linear-gradient(135deg,transparent 0 8px,rgba(181,98,45,.05) 8px 16px)}
+.xl-rm{position:absolute;top:0;left:0;border-style:solid;border-width:7px 7px 0 0;border-color:#8A57A8 transparent transparent transparent}
+.xl-ov{position:absolute;bottom:2px;right:2px;width:7px;height:7px;border-radius:50%;background:var(--cu)}
+.xl-in{position:absolute;inset:0;width:100%;height:100%;border:0;outline:2px solid #107C41;outline-offset:-2px;padding:0 4px;font:inherit;background:#fff;z-index:5}
+.xl-pic{object-fit:contain;width:100%;height:100%;padding:3px;pointer-events:none;z-index:1;align-self:stretch}
+.xl-block{display:grid;align-items:stretch;border-top:1px solid #E6E6E6}
+.xl-bl{align-items:center;justify-content:center;font-weight:700}
+.xl-bg{grid-column:3 / 5;padding:4px;background:#fff;border-left:1px solid #000}
+.view-tabs{display:flex;gap:4px;margin-bottom:10px}
+/* ----- list grids ----- */
+.lg-wrap{overflow-x:auto}
+.lg{display:grid;outline:none;font-size:13px;border:1px solid var(--line);border-radius:var(--r-sm);min-width:max-content;background:#fff}
+.lg-row{display:contents}
+.lg-h{background:var(--paper-2);font-weight:600;font-size:12px;padding:5px 6px;border-bottom:1px solid var(--line);border-right:1px solid var(--line-2);white-space:nowrap}
+.lg-c{padding:4px 6px;border-bottom:1px solid var(--line-2);border-right:1px solid var(--line-2);min-height:28px;position:relative;cursor:cell;display:flex;align-items:center;gap:4px;min-width:0}
+.lg-c.r{justify-content:flex-end}
+.lg-c.ro{background:var(--paper-2);cursor:default}
+.lg-c.miss{box-shadow:inset 0 -2px 0 var(--up)}
+.lg:focus-visible .lg-c.on,.lg-c.on{outline:2px solid #107C41;outline-offset:-2px;z-index:1}
+.lg-in{position:absolute;inset:0;border:0;padding:0 6px;font:inherit;outline:2px solid #107C41;outline-offset:-2px;background:#fff}
+.lg-x{border:0;background:none;color:var(--ink-3);font-size:16px;cursor:pointer;line-height:1;padding:2px 6px;border-radius:4px}
+.lg-x:hover{background:var(--up-wash);color:var(--up)}
+.match{font-size:11px;padding:1px 7px;border-radius:999px;white-space:nowrap}
+.match.matched,.match.code{background:var(--down-wash);color:var(--down)}
+.match.unmatched,.match.unknown-code{background:var(--warn-wash);color:var(--warn)}
+.grid.g-main.xlview{grid-template-columns:minmax(0,1fr) 300px}
+@media (max-width:1100px){.grid.g-main.xlview{grid-template-columns:minmax(0,1fr)}}
+.pic-details{margin-bottom:8px}.pic-details summary{cursor:pointer;color:var(--ink-2);padding:4px 0}

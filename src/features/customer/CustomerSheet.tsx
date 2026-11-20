@@ -3,7 +3,8 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../../api';
 import { busyLabel } from '../../components/ui';
 import { customerRows, internalRows } from '../../domain/engine';
-import { downloadAmberFile } from '../../lib/xlsxIo';
+import { downloadStyledXlsx } from '../../lib/styledXlsx';
+import { getLayout } from '../../domain/amber/layout';
 import { fmt } from '../../domain/format';
 import { canOpen } from '../../domain/permissions';
 import { MODELS } from '../../domain/seed';
@@ -40,7 +41,7 @@ function Sheet({ v }: { v: Version }) {
   const [exporting, setExporting] = useState(false);
   const exportXlsx = async () => {
     setExporting(true);
-    try { await downloadAmberFile(spec, [], [], true, m.code + '_v' + v.v); toast('Customer spec sheet downloaded'); }
+    try { await downloadStyledXlsx({ layout: getLayout(), spec, changes: [], parts: [], customer: true, pics: {}, fileBase: m.code + '_v' + v.v }); toast('Customer spec sheet downloaded'); }
     catch (e) { toast((e as Error).message, true); }
     setExporting(false);
   };

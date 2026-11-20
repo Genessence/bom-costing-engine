@@ -155,6 +155,8 @@ export function rowVisible(r: FieldDef, spec: Spec): boolean {
   return true;
 }
 /** Keys of the internal costing section: Costing only. */
+/** New-part material → commodity used for the weight-based estimate. */
+export const MATERIAL_CODE: Record<string, MatCode | undefined> = { Copper: 'CU', Aluminium: 'AL', Steel: 'ST', Plastic: 'PL' };
 export const INTERNAL_KEYS = ALL_ROWS.filter((r) => r.sec.internal).map((r) => r.k);
 /** Rows on the customer sheet: no internal section, no base/change-point section, only rows that apply to the model. */
 export function customerRows(spec: Spec): SpecRowDef[] {
@@ -392,8 +394,11 @@ export function quote(input: QuoteInput, ctx: QuoteCtx, opts: QuoteOptions = {})
     const override = opts.partPrice?.[p.id];
     const rec = p.pc ? ctx.lpp[p.pc] : undefined;
     const set = override ?? p.price;
-    const unitPrice = set != null && Number.isFinite(set) ? set : rec ? (priceMode === 'avg' ? rec.avg : rec.lpp) : 0;
-    const source: PartRow['source'] = set != null && Number.isFinite(set) ? 'costing' : rec ? 'lpp' : 'missing';
+    // Not in SAP and no price from Costing: estimate from R&D's weight × the material's landed rate (labelled Estimated).
+    const mat = p.material ? MATERIAL_CODE[p.material] : undefined;
+    const est = !rec && (set == null || !Number.isFinite(set)) && mat && p.weight != null && p.weight > 0 ? p.weight * R[mat] : null;
+    const unitPrice = set != null && Number.isFinite(set) ? set : rec ? (priceMode === 'avg' ? rec.avg : rec.lpp) : est ?? 0;
+    const source: PartRow['source'] = set != null && Number.isFinite(set) ? 'costing' : rec ? 'lpp' : est != null ? 'estimate' : 'missing';
     const qty = Number.isFinite(p.qty) && p.qty > 0 ? p.qty : 1;
     return { ...p, qty, unitPrice, cost: unitPrice * qty, source };
   });
