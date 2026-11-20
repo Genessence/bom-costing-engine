@@ -8,3 +8,4 @@ dist
 docs/amber/
 src/domain/amber/layout.json
 public/amber-spec/
+.playwright-mcp/

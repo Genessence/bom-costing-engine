@@ -5,7 +5,7 @@
 import type {
   ApprovedPart, BomLine, CoilDefaults, Commodity, CommodityCode, FeatureKey, FeaturePrices, IduChassis,
   KRating, LppMap, MatCode, Model, ModuleId, NewPart, OduChassis, Overheads, Person, RateSnapshot, Role,
-  RoleId, SeedRequest, SeedVersion, Spec, SpecSectionDef, Status, TbdMeta, UnitType,
+  RoleId, SeedRequest, SeedVersion, Spec, SpecSectionDef, Status, TbdMeta, Team, UnitType,
 } from './types';
 
 export const COLORS: Record<MatCode, string> = {CU:'#B5622D', AL:'#2F7FC1', PL:'#C79A1E', RF:'#1E9C94', CP:'#8A57A8', ST:'#6E8A2A'};
@@ -204,6 +204,10 @@ export const MODELS: Model[] = [
   /* Customer brand models, re-mapped onto real chassis codes. */
   mk({id:'M-DK18', brand:'Daikin', series:'Inverter split', name:'Daikin 18K 5-star inverter split', code:'DK-FTKM18-5S', k:'18K', star:5, iseer:5.2, type:S(0), capFL:5100, idu:'i2', odu:'A24', compressor:'KSN108D49UFZ31', base:'M-CBU18K5S', features:['PM25'], changes:panelCredit('Daikin'), parts:brandParts('DK', ['FAS','DSP','RMT','CTN','NMP']), coil:{evHp:20}}),
   mk({id:'M-VL18', brand:'Voltas', series:'Inverter split', name:'Voltas 18K 3-star inverter split', code:'VL-183V-3S', k:'18K', star:3, iseer:4.1, type:S(0), capFL:5000, idu:'i2', odu:'A20-A', compressor:'KSN108D31UFZ31', base:'M-CBU18K3S', changes:panelCredit('Voltas'), parts:brandParts('VL', ['FAS','RMT','CTN','NMP'])}),
+  mk({id:'M-VL12', brand:'Voltas', series:'Inverter split', name:'Voltas 12K 3-star inverter split', code:'VL-123V-3S', k:'12K', star:3, iseer:4.0, type:S(0), capFL:3500, idu:'i3', odu:'A20', compressor:'KSN89D21UEZ31', base:'M-CBU12K3S-A', changes:panelCredit('Voltas'), parts:brandParts('VL', ['FAS','RMT','CTN','NMP'])}),
+  mk({id:'M-VL18-5S', brand:'Voltas', series:'Inverter split', name:'Voltas 18K 5-star inverter split', code:'VL-185V-5S', k:'18K', star:5, iseer:5.2, type:S(0), capFL:5100, idu:'i2', odu:'A24', compressor:'KSN108D49UFZ31', base:'M-CBU18K5S', features:['PM25'], changes:panelCredit('Voltas'), parts:brandParts('VL', ['FAS','DSP','RMT','CTN','NMP'])}),
+  mk({id:'M-VL22', brand:'Voltas', series:'High-capacity', name:'Voltas 22K 3-star inverter split', code:'VL-223V-3S', k:'22K', star:3, iseer:4.0, type:S(0), capFL:6100, idu:'i2', odu:'A22+Ext', compressor:'KSN120D43UFZ31', base:'M-CBU22K3S', changes:panelCredit('Voltas'), parts:brandParts('VL', ['FAS','RMT','CTN','NMP'])}),
+  mk({id:'M-VL18-HC', brand:'Voltas', series:'Heat & cool', name:'Voltas 18K 5-star heat & cool split', code:'VL-185H-5S', k:'18K', star:5, iseer:5.2, type:S(1), capFL:5000, idu:'i4', odu:'A20-A', compressor:'KSN108D49UFZ31', base:'M-CBU18K5S-HC', features:['WIFI'], changes:panelCredit('Voltas'), parts:brandParts('VL', ['FAS','DSP','RMT','CTN','NMP'])}),
   mk({id:'M-LG24', brand:'LG', series:'AI dual inverter', name:'LG 22K 5-star dual inverter split', code:'LG-24K-5S', k:'22K', star:5, iseer:5.0, type:S(0), capFL:6600, idu:'i4', odu:'A28', compressor:'KSN133D63UFZ3', base:'M-CBU22K3S', features:['WIFI','BCC'], changes:panelCredit('LG'), parts:brandParts('LG', ['FAS','DSP','RMT','CTN','NMP'])}),
   mk({id:'M-GD12', brand:'Godrej', series:'Inverter split', name:'Godrej 12K 3-star inverter split', code:'GD-12N-3S', k:'12K', star:3, iseer:4.0, type:S(0), capFL:3500, idu:'i3', odu:'A20', compressor:'KSN89D21UEZ31', base:'M-CBU12K3S-A', parts:brandParts('GD', ['FAS','RMT','CTN','NMP'])}),
   mk({id:'M-HT18', brand:'Hitachi', series:'Inverter split', name:'Hitachi 18K 4-star inverter split', code:'HT-18Z-4S', k:'18K', star:4, iseer:4.6, type:S(0), capFL:5100, idu:'i2', odu:'A24', compressor:'KSN108D49UFZ31', base:'M-CBU18K3S', features:['BCC'], changes:panelCredit('Hitachi'), parts:brandParts('HT', ['FAS','DSP','RMT','CTN','NMP'])}),
@@ -216,23 +220,35 @@ export const modelById = (id: string): Model | undefined => MODELS.find((m) => m
 
 export const PEOPLE: Record<string, Person> = {
   rahul:{id:'rahul', name:'Rahul Bansal', role:'kam', title:'Key Account Manager', tone:'#2F7FC1'},
-  navdeep:{id:'navdeep', name:'Navdeep', role:'lead', title:'Team Lead, R&D', tone:'#8A57A8'},
-  mahendra:{id:'mahendra', name:'Mahendra', role:'lead', title:'Team Lead, R&D', tone:'#6E8A2A'},
+  navdeep:{id:'navdeep', name:'Navdeep', role:'lead', title:'R&D Head, split inverter', tone:'#8A57A8'},
+  mahendra:{id:'mahendra', name:'Mahendra', role:'lead', title:'R&D Head, high-capacity', tone:'#6E8A2A'},
+  deepa:{id:'deepa', name:'Deepa Iyer', role:'lead', title:'R&D Head, export & window', tone:'#2E6E9E'},
   ritika:{id:'ritika', name:'Ritika Sharma', role:'rnd', title:'R&D Engineer', tone:'#1E9C94'},
   arjun:{id:'arjun', name:'Arjun Mehta', role:'rnd', title:'R&D Engineer', tone:'#C79A1E'},
   sana:{id:'sana', name:'Sana Qureshi', role:'rnd', title:'R&D Engineer', tone:'#B8392A'},
+  kabir:{id:'kabir', name:'Kabir Singh', role:'rnd', title:'R&D Engineer', tone:'#7A5C3E'},
+  nikhil:{id:'nikhil', name:'Nikhil Rao', role:'rnd', title:'R&D Engineer', tone:'#3F7D5A'},
+  meera:{id:'meera', name:'Meera Pillai', role:'rnd', title:'R&D Engineer', tone:'#A04B78'},
   vivek:{id:'vivek', name:'Vivek Arora', role:'costing', title:'Costing Manager', tone:'#B5622D'},
   pooja:{id:'pooja', name:'Pooja Nair', role:'costing', title:'Costing Analyst', tone:'#22564A'},
   admin:{id:'admin', name:'IT Admin', role:'admin', title:'System administrator', tone:'#465650'}
 };
 export const ROLES: Record<RoleId, Role> = {
   kam:{label:'Key Account', can:'Logs customer requests, sees customer-facing sheets only', modules:['home','requests','models','library']},
-  lead:{label:'Team Lead', can:'Allocates requests to R&D, approves or returns specs', modules:['home','requests','spec','models','library']},
+  lead:{label:'R&D Head', can:'Allocates each model to an engineer in the team, approves or returns specs', modules:['home','requests','spec','models','library']},
   rnd:{label:'R&D Engineer', can:'Fills the model spec sheet; no access to costing', modules:['home','requests','spec','models','library']},
   costing:{label:'Costing', can:'Full costing, commodities, simulation, quotes and sending', modules:['home','requests','spec','models','costing','commodities','simulation','bom','history','library']},
   admin:{label:'Admin', can:'Users, roles, permissions and audit trail', modules:['home','requests','models','library','admin']}
 };
-export const LOGIN_CARDS: string[] = ['rahul','navdeep','ritika','vivek','admin'];
+export const LOGIN_CARDS: string[] = ['rahul','navdeep','mahendra','deepa','ritika','vivek','admin'];
+/** Three R&D teams. The KAM routes a request to a head; the head allocates each model to one of the team's engineers. */
+export const TEAMS: Team[] = [
+  {id:'T-SPLIT', name:'Split inverter', head:'navdeep', members:['ritika','arjun'], focus:'12K–18K split inverter, brand refreshes'},
+  {id:'T-HICAP', name:'High-capacity', head:'mahendra', members:['sana','kabir'], focus:'22K and above, 5-star, coastal variants'},
+  {id:'T-EXPORT', name:'Export & window', head:'deepa', members:['nikhil','meera'], focus:'Export models, window units, new brands'},
+];
+export const teamOf = (personId: string | null | undefined): Team | undefined => TEAMS.find((t) => t.head === personId || t.members.includes(personId ?? ''));
+export const HEADS = TEAMS.map((t) => t.head);
 
 /* ----- Spec template: Amber's "SAC INV Specs" layout, in sheet order ----- */
 const yn = ['Yes','No'], yno = ['Yes','No','Optional'];
@@ -374,19 +390,30 @@ export const SAMPLE_22K_SPEC: Spec = {
 };
 export const SAMPLE_22K_TBD: Record<string, TbdMeta> = { power: { owner: 'ritika', due: '2026-11-20' } };
 
-export const SEED_REQUESTS: SeedRequest[] = [
+type SeedRow = Omit<SeedRequest, 'id' | 'group' | 'n'> & { id: string };
+/** One row per model on a request; rows sharing an id are models of the same customer request. */
+const SEED_ROWS: SeedRow[] = [
   {id:'REQ-2611-014', model:'M-DK18', received:'2026-10-02', due:'2026-10-20', status:'SENT', priority:'High', lead:'navdeep', assignee:'ritika', via:'Email from Daikin sourcing', note:'Annual refresh, 5-star variant with PM2.5 filter.'},
-  {id:'REQ-2611-017', model:'M-VL18', received:'2026-10-21', due:'2026-11-14', status:'COSTING', priority:'High', lead:'mahendra', assignee:'arjun', via:'Email from Voltas sourcing', note:'Customer target ₹21,500 per set. Wants Q4 pricing.'},
+  {id:'REQ-2611-017', model:'M-VL18', received:'2026-10-21', due:'2026-11-14', status:'COSTING', priority:'High', lead:'mahendra', assignee:'sana', via:'Email from Voltas sourcing', note:'Customer target ₹21,500 per set. Wants Q4 pricing.'},
   {id:'REQ-2611-019', model:'M-GD12', received:'2026-10-28', due:'2026-11-18', status:'RND', priority:'Medium', lead:'navdeep', assignee:'ritika', via:'Call from Godrej category team', note:'12K entry model, cost-down vs last year.'},
   {id:'REQ-2611-021', model:'M-LG24', received:'2026-10-30', due:'2026-11-20', status:'SUBMITTED', priority:'High', lead:'mahendra', assignee:'sana', via:'Email from LG procurement', note:'Wi-Fi + blue fin. Coastal market variant.'},
-  {id:'REQ-2611-022', model:'M-HT18', received:'2026-11-06', due:'2026-11-27', status:'NEW', priority:'Medium', lead:null, assignee:null, via:'Email from Hitachi sourcing', note:'4-star with blue fin for South markets.'},
-  {id:'REQ-2611-023', model:'M-PN18', received:'2026-11-09', due:'2026-11-30', status:'NEW', priority:'Low', lead:null, assignee:null, via:'Email from Panasonic', note:'Smart variant, Wi-Fi module from customer-nominated vendor.'},
+  {id:'REQ-2611-022', model:'M-HT18', received:'2026-11-06', due:'2026-11-27', status:'NEW', priority:'Medium', lead:'navdeep', assignee:null, via:'Email from Hitachi sourcing', note:'4-star with blue fin for South markets.'},
+  {id:'REQ-2611-023', model:'M-PN18', received:'2026-11-09', due:'2026-11-30', status:'NEW', priority:'Low', lead:'deepa', assignee:null, via:'Email from Panasonic', note:'Smart variant, Wi-Fi module from customer-nominated vendor.'},
   {id:'REQ-2611-024', model:'M-22K5S', received:'2026-11-04', due:'2026-11-25', status:'SUBMITTED', priority:'High', lead:'navdeep', assignee:'ritika', via:'Amber sample spec sheet (xlsx)', note:'New 22K 5-star SAC on i4 + A28, from the new-tool sample sheet.'},
-  {id:'REQ-2610-008', model:'M-WP12', received:'2026-10-08', due:'2026-11-12', status:'APPROVED', priority:'Medium', lead:'navdeep', assignee:'arjun', via:'Email from Whirlpool', note:'12K 5-star, spec approved, ready for costing.'}
+  {id:'REQ-2610-008', model:'M-WP12', received:'2026-10-08', due:'2026-11-12', status:'APPROVED', priority:'Medium', lead:'navdeep', assignee:'arjun', via:'Email from Whirlpool', note:'12K 5-star, spec approved, ready for costing.'},
+  /* A three-model Voltas request: each model moves on its own. */
+  {id:'REQ-2611-025', model:'M-VL12', received:'2026-11-07', due:'2026-11-28', status:'APPROVED', priority:'High', lead:'mahendra', assignee:'kabir', via:'Email from Voltas sourcing', note:'Q4 range refresh: 12K 3S, 18K 5S and 22K 3S on one enquiry.'},
+  {id:'REQ-2611-025', model:'M-VL18-5S', received:'2026-11-07', due:'2026-11-28', status:'SUBMITTED', priority:'High', lead:'mahendra', assignee:'sana', via:'Email from Voltas sourcing', note:'Q4 range refresh: 12K 3S, 18K 5S and 22K 3S on one enquiry.'},
+  {id:'REQ-2611-025', model:'M-VL22', received:'2026-11-07', due:'2026-11-28', status:'RND', priority:'High', lead:'mahendra', assignee:'kabir', via:'Email from Voltas sourcing', note:'Q4 range refresh: 12K 3S, 18K 5S and 22K 3S on one enquiry.'},
 ];
+export const rmId = (group: string, n: number) => group + '-M' + n;
+export const SEED_REQUESTS: SeedRequest[] = SEED_ROWS.map((r, i) => {
+  const n = SEED_ROWS.slice(0, i + 1).filter((q) => q.id === r.id).length;
+  return { ...r, id: rmId(r.id, n), group: r.id, n };
+});
 export const STATUS: Record<Status, { label: string; step: number }> = {
   NEW:{label:'New, unallocated', step:0}, ALLOCATED:{label:'Allocated to R&D', step:1}, RND:{label:'R&D filling spec', step:1}, RETURNED:{label:'Returned to R&D', step:1},
-  SUBMITTED:{label:'Awaiting lead approval', step:2}, APPROVED:{label:'Spec approved', step:3}, COSTING:{label:'Costing in progress', step:4}, COSTED:{label:'Costed, ready to send', step:5}, SENT:{label:'Sent to customer', step:6}
+  SUBMITTED:{label:'Awaiting head approval', step:2}, APPROVED:{label:'Spec approved', step:3}, COSTING:{label:'Costing in progress', step:4}, COSTED:{label:'Costed, ready to send', step:5}, SENT:{label:'Sent to customer', step:6}
 };
 export const FLOW = ['Request logged','Allocated to R&D','Spec submitted','Spec approved','Costing','Costed','Sent to customer'];
 
@@ -403,7 +430,7 @@ export const SNAPS: Record<string, RateSnapshot> = {
 export const SEED_VERSIONS: SeedVersion[] = [
   {model:'M-DK18', req:'REQ-2603-004', v:1, quarter:'Q2 2026', basis:'Q1-2026', on:'2026-04-06', by:'vivek', source:'Manual', status:'SENT', note:'First quote for 5-star refresh.'},
   {model:'M-DK18', req:'REQ-2606-011', v:2, quarter:'Q3 2026', basis:'Q2-2026', on:'2026-07-04', by:'pooja', source:'AICM', status:'SENT', note:'Re-priced for copper move.'},
-  {model:'M-DK18', req:'REQ-2611-014', v:3, quarter:'Q4 2026', basis:'Q3-2026', on:'2026-10-16', by:'vivek', source:'AICM', status:'SENT', note:'PM2.5 filter added, panel credit applied.'},
+  {model:'M-DK18', req:'REQ-2611-014-M1', v:3, quarter:'Q4 2026', basis:'Q3-2026', on:'2026-10-16', by:'vivek', source:'AICM', status:'SENT', note:'PM2.5 filter added, panel credit applied.'},
   {model:'M-VL18', req:'REQ-2502-019', v:1, quarter:'Q2 2025', basis:'Q1-2025', on:'2025-04-11', by:'vivek', source:'Manual', status:'SENT', note:'Excel era quote, migrated.'},
   {model:'M-VL18', req:'REQ-2509-007', v:2, quarter:'Q4 2025', basis:'Q3-2025', on:'2025-10-09', by:'pooja', source:'Manual', status:'SENT', note:''},
   {model:'M-VL18', req:'REQ-2603-012', v:3, quarter:'Q2 2026', basis:'Q1-2026', on:'2026-04-14', by:'pooja', source:'AICM', status:'SENT', note:''},
@@ -436,7 +463,7 @@ export const MODULES: { id: ModuleId; label: string }[] = [
 ];
 export const ZONE_NAME: Record<string, string> = { coil: 'Heat exchanger coil', fan: 'Fan & motor', body: 'Body mouldings', louver: 'Louvers & swing', plate: 'Mounting plate', pcb: 'Electronics', cabinet: 'Cabinet', base: 'Base & mounts', comp: 'Compressor', pipe: 'Piping & refrigerant' };
 export const SIM_KEYS: [CommodityCode, string][] = [['CU', 'Copper'], ['AL', 'Aluminium'], ['FX', 'INR per USD'], ['ST', 'Steel'], ['PL', 'Resin'], ['CP', 'Compressor CIF'], ['RF', 'Refrigerant']];
-export const ENGINEERS = ['ritika', 'arjun', 'sana'];
+export const ENGINEERS = ['ritika', 'arjun', 'sana', 'kabir', 'nikhil', 'meera'];
 /** Rates the demo "Rates_Q4_FY27.xlsx" sheet contains. */
 export const UPLOAD_SHEET: RateSnapshot = { CU: 15000, AL: 3300, FX: 95.5, ST: 47500, PL: 1560, CP: 73, RF: 530 };
 export const UPLOAD_FILE = 'Rates_Q4_FY27.xlsx';

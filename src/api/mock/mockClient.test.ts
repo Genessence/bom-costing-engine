@@ -25,27 +25,27 @@ describe('mock API', () => {
   it('returns 403 for forbidden roles and logs it', async () => {
     const api = mk();
     await api.login('rahul');
-    await expect(api.allocate('REQ-2611-022', 'ritika')).rejects.toMatchObject({ status: 403 });
+    await expect(api.allocate('REQ-2611-022-M1', 'ritika')).rejects.toMatchObject({ status: 403 });
     await expect(api.commodities('aicm')).rejects.toBeInstanceOf(ApiError);
     await expect(api.versions()).rejects.toMatchObject({ status: 403 });
     await api.login('ritika');
-    await expect(api.saveVersion('REQ-2610-008', {} as never)).rejects.toMatchObject({ status: 403 });
+    await expect(api.saveVersion('REQ-2610-008-M1', {} as never)).rejects.toMatchObject({ status: 403 });
     await expect(api.chassis('i2')).rejects.toMatchObject({ status: 403 });
     await expect(api.sapLpp(['PCB-MGM-I470'])).rejects.toMatchObject({ status: 403 });
-    await expect(api.saveInternal('REQ-2611-019', { iEva: 'x' })).rejects.toMatchObject({ status: 403 });
+    await expect(api.saveInternal('REQ-2611-019-M1', { iEva: 'x' })).rejects.toMatchObject({ status: 403 });
     expect(inspector.getState().log[0].status).toBe(403);
   });
 
   it('hides internal rows, change-point costs and part prices from roles other than Costing', async () => {
     const api = mk();
     await api.login('ritika');
-    const r = (await api.requests()).find((x) => x.id === 'REQ-2611-024')!;
+    const r = (await api.requests()).find((x) => x.id === 'REQ-2611-024-M1')!;
     expect(r.spec.iEva).toBeUndefined();
     expect(r.ref).toEqual({ evWall: 0.24, cdWall: 0.24 });
-    const dk = (await api.requests()).find((x) => x.id === 'REQ-2611-014')!;
+    const dk = (await api.requests()).find((x) => x.id === 'REQ-2611-014-M1')!;
     expect(dk.changes[0]).not.toHaveProperty('cost');
     await api.login('vivek');
-    const full = (await api.requests()).find((x) => x.id === 'REQ-2611-014')!;
+    const full = (await api.requests()).find((x) => x.id === 'REQ-2611-014-M1')!;
     expect(full.changes[0].cost).toBe(-210);
     expect(full.spec.iEva).toBeTruthy();
   });
@@ -53,10 +53,10 @@ describe('mock API', () => {
   it('never shows internal rows in the change log, or quoted prices in the timeline, to other roles', async () => {
     const api = mk();
     await api.login('vivek');
-    await api.saveInternal('REQ-2611-019', { iEva: 'secret evap summary' });
-    expect((await api.requests()).find((x) => x.id === 'REQ-2611-019')!.specLog.some((l) => l.k === 'iEva')).toBe(true);
+    await api.saveInternal('REQ-2611-019-M1', { iEva: 'secret evap summary' });
+    expect((await api.requests()).find((x) => x.id === 'REQ-2611-019-M1')!.specLog.some((l) => l.k === 'iEva')).toBe(true);
     await api.login('ritika');
-    const r = (await api.requests()).find((x) => x.id === 'REQ-2611-019')!;
+    const r = (await api.requests()).find((x) => x.id === 'REQ-2611-019-M1')!;
     expect(r.specLog.some((l) => l.k.startsWith('i') && /^i[A-Z]/.test(l.k))).toBe(false);
     const all = await api.requests();
     expect(all.flatMap((x) => x.hist).some((h) => /₹|@/.test(h.n ?? ''))).toBe(false);
@@ -65,19 +65,19 @@ describe('mock API', () => {
   it('rejects values that do not fit the field', async () => {
     const api = mk();
     await api.login('ritika');
-    await expect(api.saveSpec('REQ-2611-019', { fields: { capFL: 'lots' } })).rejects.toMatchObject({ status: 400 });
-    await expect(api.saveSpec('REQ-2611-019', { fields: { baseModel: 'M-DK18' } })).rejects.toMatchObject({ status: 400 });
-    await expect(api.saveSpec('REQ-2611-019', { fields: { ctlIduPc: 'CMP-GMCC-089A' } })).rejects.toMatchObject({ status: 400 });
-    await expect(api.saveSpec('REQ-2611-019', { fields: { capFL: 'TBD' } })).resolves.toBeTruthy();
+    await expect(api.saveSpec('REQ-2611-019-M1', { fields: { capFL: 'lots' } })).rejects.toMatchObject({ status: 400 });
+    await expect(api.saveSpec('REQ-2611-019-M1', { fields: { baseModel: 'M-DK18' } })).rejects.toMatchObject({ status: 400 });
+    await expect(api.saveSpec('REQ-2611-019-M1', { fields: { ctlIduPc: 'CMP-GMCC-089A' } })).rejects.toMatchObject({ status: 400 });
+    await expect(api.saveSpec('REQ-2611-019-M1', { fields: { capFL: 'TBD' } })).resolves.toBeTruthy();
   });
 
   it('drops a change point cost when R&D changes what the row says', async () => {
     const api = mk();
     await api.login('vivek');
-    const dk = (await api.requests()).find((x) => x.id === 'REQ-2611-014')!;
+    const dk = (await api.requests()).find((x) => x.id === 'REQ-2611-014-M1')!;
     expect(dk.changes[0].cost).toBe(-210);
     const db = (api as unknown as { _db(): { requests: { id: string; status: string; assignee: string }[] } })._db();
-    const raw = db.requests.find((x) => x.id === 'REQ-2611-014')!;
+    const raw = db.requests.find((x) => x.id === 'REQ-2611-014-M1')!;
     raw.status = 'RND'; raw.assignee = 'ritika';
     await api.login('ritika');
     const same = await api.saveSpec(dk.id, { changes: dk.changes.map(({ cost: _c, ...c }) => c) }); // eslint-disable-line @typescript-eslint/no-unused-vars
@@ -94,9 +94,10 @@ describe('mock API', () => {
   it('runs the request workflow NEW → RND → SUBMITTED → APPROVED → COSTING → COSTED → SENT', async () => {
     const api = mk();
     await api.login('rahul');
-    const r = await api.createRequest({ model: 'M-VL18', via: 'Email', due: '2026-12-02', priority: 'Medium', note: 'x' });
+    const [r] = await api.createRequest({ models: ['M-VL18'], head: 'navdeep', via: 'Email', due: '2026-12-02', priority: 'Medium', note: 'x' });
     expect(r.status).toBe('NEW');
-    expect(r.id).toBe('REQ-2611-031');
+    expect(r.id).toBe('REQ-2611-026-M1');
+    expect(r.lead).toBe('navdeep');
     await api.login('navdeep');
     expect((await api.allocate(r.id, 'ritika')).status).toBe('RND');
     await api.login('ritika');
@@ -125,22 +126,49 @@ describe('mock API', () => {
     expect((await api.requests()).find((x) => x.id === r.id)?.status).toBe('SENT');
   });
 
+  it('logs one request with several models, each with its own spec and status', async () => {
+    const api = mk();
+    await api.login('rahul');
+    await expect(api.createRequest({ models: [], head: 'navdeep', via: '', due: '2026-12-02', priority: 'Low', note: '' })).rejects.toMatchObject({ status: 400 });
+    await expect(api.createRequest({ models: ['M-VL18'], head: 'ritika', via: '', due: '2026-12-02', priority: 'Low', note: '' })).rejects.toMatchObject({ status: 400 });
+    const made = await api.createRequest({ models: ['M-VL12', 'M-VL18-5S', 'M-VL22'], head: 'deepa', via: 'Email', due: '2026-12-02', priority: 'High', note: 'range' });
+    expect(made.map((m) => m.id)).toEqual(['REQ-2611-026-M1', 'REQ-2611-026-M2', 'REQ-2611-026-M3']);
+    expect(new Set(made.map((m) => m.group)).size).toBe(1);
+    await api.login('deepa');
+    await api.allocate(made[0].id, 'nikhil');
+    await api.allocate(made[2].id, 'meera');
+    const now = (await api.requests()).filter((x) => x.group === 'REQ-2611-026');
+    expect(now.map((x) => x.status)).toEqual(['RND', 'NEW', 'RND']);
+  });
+
+  it('a head cannot act on another team\'s request, or allocate outside the team', async () => {
+    const api = mk();
+    await api.login('mahendra');
+    await expect(api.allocate('REQ-2611-022-M1', 'sana')).rejects.toMatchObject({ status: 403 }); // routed to Navdeep
+    await expect(api.decide('REQ-2611-024-M1', false, 'not mine')).rejects.toMatchObject({ status: 403 });
+    await api.login('navdeep');
+    await expect(api.allocate('REQ-2611-022-M1', 'sana')).rejects.toMatchObject({ status: 400 }); // Sana is in Mahendra's team
+    expect((await api.allocate('REQ-2611-022-M1', 'arjun')).assignee).toBe('arjun');
+    await api.login('mahendra');
+    expect((await api.decide('REQ-2611-021-M1', false, 'Recheck the blue fin')).status).toBe('RETURNED');
+  });
+
   it('a lead cannot approve the seeded 22K 5S INV while required fields are blank or a TBD has no owner', async () => {
     const api = mk();
     await api.login('navdeep');
-    await expect(api.decide('REQ-2611-024', true, '')).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/Condenser: Wall thickness/) });
-    expect((await api.decide('REQ-2611-024', false, 'Fill condenser wall and the R32 charge owner')).status).toBe('RETURNED');
+    await expect(api.decide('REQ-2611-024-M1', true, '')).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/Condenser: Wall thickness/) });
+    expect((await api.decide('REQ-2611-024-M1', false, 'Fill condenser wall and the R32 charge owner')).status).toBe('RETURNED');
     await api.login('ritika');
-    await api.saveSpec('REQ-2611-024', { fields: { cdWall: '0.24', baseModel: 'M-CBU22K3S' }, tbd: { rfCharge: { owner: 'ritika', due: '2026-11-22' } } });
-    await api.submitSpec('REQ-2611-024');
+    await api.saveSpec('REQ-2611-024-M1', { fields: { cdWall: '0.24', baseModel: 'M-CBU22K3S' }, tbd: { rfCharge: { owner: 'ritika', due: '2026-11-22' } } });
+    await api.submitSpec('REQ-2611-024-M1');
     await api.login('navdeep');
-    expect((await api.decide('REQ-2611-024', true, '')).status).toBe('APPROVED');
+    expect((await api.decide('REQ-2611-024-M1', true, '')).status).toBe('APPROVED');
   });
 
   it('keeps costing entries when R&D edits the change point and new part lists', async () => {
     const api = mk();
     await api.login('ritika');
-    const r = (await api.requests()).find((x) => x.id === 'REQ-2611-019')!; // Godrej, RND, assigned to Ritika
+    const r = (await api.requests()).find((x) => x.id === 'REQ-2611-019-M1')!; // Godrej, RND, assigned to Ritika
     const parts = [...r.parts, { id: 'NEW1', pc: 'GD-XTR', desc: 'Extra badge', make: 'Label vendor', qty: 2 }];
     const out = await api.saveSpec(r.id, { parts, changes: [{ id: 'C1', label: 'Display', from: 'LED', to: 'Hidden LED' }] });
     expect(out.parts).toHaveLength(r.parts.length + 1);
@@ -151,9 +179,9 @@ describe('mock API', () => {
   it('validates pictures', async () => {
     const api = mk();
     await api.login('ritika');
-    await expect(api.uploadPicture('REQ-2611-019', 'idu', 'data:text/html;base64,PHNjcmlwdD4=')).rejects.toMatchObject({ status: 400 });
-    await expect(api.uploadPicture('REQ-2611-019', 'idu', 'data:image/png;base64,' + 'A'.repeat(800_000))).rejects.toMatchObject({ status: 413 });
-    const ok = await api.uploadPicture('REQ-2611-019', 'idu', 'data:image/png;base64,iVBORw0KGgo=');
+    await expect(api.uploadPicture('REQ-2611-019-M1', 'idu', 'data:text/html;base64,PHNjcmlwdD4=')).rejects.toMatchObject({ status: 400 });
+    await expect(api.uploadPicture('REQ-2611-019-M1', 'idu', 'data:image/png;base64,' + 'A'.repeat(800_000))).rejects.toMatchObject({ status: 413 });
+    const ok = await api.uploadPicture('REQ-2611-019-M1', 'idu', 'data:image/png;base64,iVBORw0KGgo=');
     expect(ok.pics.idu).toMatch(/^data:image\/png/);
   });
 
@@ -188,7 +216,7 @@ describe('mock API', () => {
   it('Costing prices change points and new parts on the request; null clears', async () => {
     const api = mk();
     await api.login('vivek');
-    const dk = (await api.requests()).find((x) => x.id === 'REQ-2610-008') ?? (await api.requests()).find((x) => x.changes.length && ['APPROVED', 'COSTING', 'COSTED', 'SENT'].includes(x.status))!;
+    const dk = (await api.requests()).find((x) => x.id === 'REQ-2610-008-M1') ?? (await api.requests()).find((x) => x.changes.length && ['APPROVED', 'COSTING', 'COSTED', 'SENT'].includes(x.status))!;
     const cid = dk.changes[0]?.id;
     if (cid) {
       expect((await api.saveCostEntries(dk.id, { cpCost: { [cid]: -300 } })).changes[0].cost).toBe(-300);

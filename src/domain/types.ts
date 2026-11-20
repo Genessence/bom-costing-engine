@@ -117,6 +117,8 @@ export interface Model {
 
 export interface Person { id: string; name: string; role: RoleId; title: string; tone: string }
 export interface Role { label: string; can: string; modules: ModuleId[] }
+/** An R&D team: one head and the engineers the head allocates models to. */
+export interface Team { id: string; name: string; head: string; members: string[]; focus: string }
 
 /* ----- spec sheet template ----- */
 export type FieldKind = 'text' | 'num' | 'choice' | 'yn' | 'yno' | 'computed' | 'part';
@@ -176,12 +178,18 @@ export interface HistEntry { t: string; who: string; a: string; n: string }
 export interface SpecLogEntry { t: string; who: string; k: string; from: string | number; to: string | number }
 
 export interface SeedRequest {
+  /** Request-model id: `${group}-M${n}`. Each model on a customer request has its own spec, status and costing. */
   id: string;
+  /** The customer request this model belongs to (REQ-2611-024). */
+  group: string;
+  /** 1-based position of the model on the request. */
+  n: number;
   model: string;
   received: string;
   due: string;
   status: Status;
   priority: Priority;
+  /** The R&D head the KAM routed the request to. Only this head can allocate and approve its models. */
   lead: string | null;
   assignee: string | null;
   via: string;

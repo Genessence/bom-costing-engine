@@ -13,7 +13,8 @@ export class ApiError extends Error {
 }
 
 export interface LoginResult { user: Person; token: string }
-export interface NewRequestInput { model: string; via: string; due: string; priority: Priority; note: string }
+/** One customer request can carry several models; each becomes a request-model with its own spec and status. */
+export interface NewRequestInput { models: string[]; head: string; via: string; due: string; priority: Priority; note: string }
 export interface CommodityState { mode: RateMode; manual: RateSnapshot; manualFile: string | null; lastSync: string }
 /** Spec edits by R&D. Every part is optional; lists replace the request's lists (costs and prices are kept by row id). */
 export interface SpecPatch {
@@ -43,9 +44,9 @@ export interface ApiClient {
   login(userId: string): Promise<LoginResult>;
   /** GET /api/requests — internal rows, change-point costs and part prices only for Costing */
   requests(): Promise<Request[]>;
-  /** POST /api/requests */
-  createRequest(data: NewRequestInput): Promise<Request>;
-  /** PATCH /api/requests/:id/allocate (lead only) */
+  /** POST /api/requests — returns the new request-models (one per model, ids REQ-…-M1, -M2…) */
+  createRequest(data: NewRequestInput): Promise<Request[]>;
+  /** PATCH /api/requests/:rmId/allocate (the request's R&D head only; engineer must be in the head's team) */
   allocate(id: string, assignee: string): Promise<Request>;
   /** PUT /api/requests/:id/spec (assigned R&D only; writes the spec log) */
   saveSpec(id: string, patch: SpecPatch): Promise<Request>;

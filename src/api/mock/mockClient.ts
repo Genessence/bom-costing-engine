@@ -3,8 +3,8 @@
    Like a real server it never trusts the client: role, status and input are checked on every call, and
    internal costing rows, change-point costs and part prices are only sent to Costing. */
 import { INTERNAL_KEYS, ALL_ROWS, computedValue, internalRefOf, isTbc, isTbd, num, quote, rowDef, validateSpec } from '../../domain/engine';
-import { can, canEditSpec, COSTABLE_STATUSES, seesCosts, type Action } from '../../domain/permissions';
-import { APPROVED_PARTS, BASE_MODELS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, SAP_LPP, UPLOAD_SHEET } from '../../domain/seed';
+import { can, canEditSpec, COSTABLE_STATUSES, isHeadOf, seesCosts, type Action } from '../../domain/permissions';
+import { APPROVED_PARTS, BASE_MODELS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, rmId, SAP_LPP, TEAMS, UPLOAD_SHEET } from '../../domain/seed';
 import { isIsoDate } from '../../domain/timeline';
 import type { ChangePoint, FeatureKey, LppMap, Milestone, NewPart, Person, PicSlot, Request, Scenario, Version } from '../../domain/types';
 import { ApiError, type ApiClient, type SpecPatch } from '../client';
@@ -146,28 +146,36 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
     createRequest: (data) =>
       call('POST', '/api/requests', () => {
         const u = allow('request:create', 'Your role cannot log customer requests');
-        const m = MODELS.find((x) => x.id === data.model);
-        if (!m) throw new ApiError(400, 'Pick a brand and model');
+        const ids = Array.isArray(data.models) ? [...new Set(data.models)] : [];
+        if (!ids.length || ids.length > 12) throw new ApiError(400, 'Pick between 1 and 12 models');
+        const ms = ids.map((id) => MODELS.find((x) => x.id === id));
+        if (ms.some((m) => !m)) throw new ApiError(400, 'Pick a brand and model from the master');
+        const team = TEAMS.find((t) => t.head === data.head);
+        if (!team) throw new ApiError(400, 'Pick the R&D head to route this request to');
         if (!data.due || !isIsoDate(data.due)) throw new ApiError(400, 'Reply due date is required');
-        const n = String(24 + DB.requests.filter((r) => r.id.startsWith('REQ-2611')).length).padStart(3, '0');
-        const r: Request = {
-          id: 'REQ-2611-' + n, model: data.model, received: '2026-11-11', due: data.due, status: 'NEW', priority: data.priority,
-          lead: null, assignee: null, via: String(data.via).slice(0, MAX_TEXT), note: String(data.note).slice(0, 1000), ...requestDefaults(m),
-          specLog: [], hist: [{ t: nowStamp(), who: u.id, a: 'Logged request', n: data.via }], versions: [],
-        };
-        DB.requests.unshift(r);
-        audit(u.id, 'Logged request', r.id);
-        return out(r);
+        const last = Math.max(0, ...DB.requests.filter((r) => r.group.startsWith('REQ-2611-')).map((r) => Number(r.group.slice(9)) || 0));
+        const group = 'REQ-2611-' + String(last + 1).padStart(3, '0');
+        const via = String(data.via).slice(0, MAX_TEXT), note = String(data.note).slice(0, 1000);
+        const made: Request[] = ms.map((m, i) => ({
+          id: rmId(group, i + 1), group, n: i + 1, model: m!.id, received: '2026-11-11', due: data.due, status: 'NEW', priority: data.priority,
+          lead: team.head, assignee: null, via, note, ...requestDefaults(m!),
+          specLog: [], hist: [{ t: nowStamp(), who: u.id, a: 'Logged request', n: via + ' · routed to ' + PEOPLE[team.head].name }], versions: [],
+        }));
+        DB.requests.unshift(...made);
+        audit(u.id, 'Logged request (' + made.length + ' model' + (made.length > 1 ? 's' : '') + ') for ' + PEOPLE[team.head].name, group);
+        return made.map(out);
       }),
 
     allocate: (id, assignee) =>
       call('PATCH', '/api/requests/' + id + '/allocate', () => {
-        const u = allow('request:allocate', 'Only team leads can allocate');
+        const u = allow('request:allocate', 'Only R&D heads can allocate');
         const r = req(id);
+        if (!isHeadOf(u, r)) throw new ApiError(403, 'This request is routed to ' + (r.lead ? PEOPLE[r.lead].name : 'another head') + '\'s team');
         needStatus(r, ['NEW'], 'allocate');
         const eng = PEOPLE[assignee];
-        if (!eng || eng.role !== 'rnd') throw new ApiError(400, 'Pick an R&D engineer');
-        r.lead = u.id; r.assignee = assignee; r.status = 'RND';
+        const team = TEAMS.find((t) => t.head === u.id);
+        if (!eng || eng.role !== 'rnd' || !team?.members.includes(assignee)) throw new ApiError(400, 'Pick an engineer from your team');
+        r.assignee = assignee; r.status = 'RND';
         r.hist.push({ t: nowStamp(), who: u.id, a: 'Allocated to ' + eng.name, n: 'Due ' + r.due });
         audit(u.id, 'Allocated to ' + eng.name, id);
         return out(r);
@@ -273,15 +281,16 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         const r = req(id);
         if (!canEditSpec(u, r)) throw new ApiError(403, 'This spec is not open for you to submit');
         r.status = 'SUBMITTED';
-        r.hist.push({ t: nowStamp(), who: u.id, a: 'Submitted spec sheet', n: 'Sent to ' + (r.lead ? PEOPLE[r.lead].name : 'team lead') });
+        r.hist.push({ t: nowStamp(), who: u.id, a: 'Submitted spec sheet', n: 'Sent to ' + (r.lead ? PEOPLE[r.lead].name : 'the R&D head') });
         audit(u.id, 'Submitted spec', id);
         return out(r);
       }),
 
     decide: (id, ok, note) =>
       call('POST', '/api/requests/' + id + (ok ? '/approve' : '/return'), () => {
-        const u = allow('spec:decide', 'Only team leads can approve');
+        const u = allow('spec:decide', 'Only R&D heads can approve');
         const r = req(id);
+        if (!isHeadOf(u, r)) throw new ApiError(403, 'Only ' + (r.lead ? PEOPLE[r.lead].name : 'the request\'s head') + ' can approve or return this spec');
         needStatus(r, ['SUBMITTED'], ok ? 'approve' : 'return');
         if (!ok && !String(note ?? '').trim()) throw new ApiError(400, 'Add a note so R&D knows what to change');
         if (ok) {

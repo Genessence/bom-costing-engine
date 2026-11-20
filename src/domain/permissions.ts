@@ -42,9 +42,12 @@ export const canEditSpec = (user: Person, r: Request): boolean =>
 /** "Needs your action" queue, per role. */
 export function queueFor(user: Person, r: Request): boolean {
   const role = user.role, me = user.id;
-  if (role === 'lead') return r.status === 'NEW' || (r.status === 'SUBMITTED' && r.lead === me);
+  if (role === 'lead') return r.lead === me && (r.status === 'NEW' || r.status === 'SUBMITTED');
   if (role === 'rnd') return r.assignee === me && (SPEC_EDITABLE_STATUSES as readonly string[]).includes(r.status);
   if (role === 'costing') return ['APPROVED', 'COSTING', 'COSTED'].includes(r.status);
-  if (role === 'kam') return r.status === 'SENT' || r.status === 'NEW';
+  if (role === 'kam') return r.status === 'SENT';
   return false;
 }
+
+/** A head acts only on requests routed to them (allocate, approve, return). */
+export const isHeadOf = (user: Person, r: Request): boolean => user.role === 'lead' && r.lead === user.id;

@@ -8,8 +8,8 @@ import type {
   AuditEvent, FeaturePrices, MailRecord, Milestone, Model, QuoteInput, RateSnapshot, Request, Scenario, Version,
 } from '../../domain/types';
 
-/** Bumped from v1: the spec template, chassis codes and costing model changed shape. */
-export const STORE_KEY = 'bom-costing-poc-v3';
+/** v4: requests hold several request-models (REQ-…-M1), routed to an R&D head's team. */
+export const STORE_KEY = 'bom-costing-poc-v4';
 
 export interface DB {
   manual: RateSnapshot;
@@ -51,7 +51,7 @@ export function freshDB(): DB {
   COMMODITIES.forEach((c) => (manual[c.code] = c.q3));
   const requests: Request[] = SEED_REQUESTS.map((r) => {
     const m = modelById(r.model);
-    const hist = [{ t: r.received + ' 10:12', who: 'rahul', a: 'Logged request', n: r.via }];
+    const hist = [{ t: r.received + ' 10:12', who: 'rahul', a: 'Logged request', n: r.via + (r.lead ? ' · routed to ' + PEOPLE[r.lead].name : '') }];
     const st = STATUS[r.status].step;
     if (r.lead && r.assignee) hist.push({ t: r.received + ' 15:40', who: r.lead, a: 'Allocated to ' + PEOPLE[r.assignee].name, n: 'Due ' + r.due });
     if (st >= 2 && r.assignee) hist.push({ t: addDays(r.received, 4) + ' 17:05', who: r.assignee, a: 'Submitted spec sheet', n: r.model === 'M-22K5S' ? 'Imported from the sample xlsx' : 'Spec v1' });
@@ -81,7 +81,7 @@ export function freshDB(): DB {
     manual, manualFile: null, requests, versions, scenarios: [],
     audit: [
       { t: '2026-11-10 18:04', who: 'vivek', a: 'Synced commodity rates from AICM', obj: 'Commodity master' },
-      { t: '2026-11-10 16:30', who: 'navdeep', a: 'Approved spec', obj: 'REQ-2610-008' },
+      { t: '2026-11-10 16:30', who: 'navdeep', a: 'Approved spec', obj: 'REQ-2610-008-M1' },
       { t: '2026-11-09 11:15', who: 'rahul', a: 'Logged request', obj: 'REQ-2611-023' },
     ],
     mails: [], lastSync: '2026-11-06 01:13', featurePrices: { ...FEATURE_PRICES }, timelines,
@@ -97,7 +97,7 @@ export function loadDB(): DB {
     const s = storage()?.getItem(STORE_KEY);
     if (s) {
       const db = JSON.parse(s) as DB;
-      if (db && Array.isArray(db.requests) && db.timelines && db.featurePrices) return db;
+      if (db && Array.isArray(db.requests) && db.requests.every((r) => r.group) && db.timelines && db.featurePrices) return db;
     }
   } catch { /* corrupt or blocked storage: fall back to seed */ }
   return freshDB();
