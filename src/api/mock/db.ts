@@ -9,6 +9,7 @@ import type {
 } from '../../domain/types';
 import { snapshot } from '../../domain/revisions';
 import { cpKey, quarterOf, type CpPrice } from '../../domain/cpLibrary';
+import type { PrLine } from '../../domain/pr';
 import { emailOf } from '../../domain/seed';
 
 /** v4: requests hold several request-models (REQ-…-M1), routed to an R&D head's team. */
@@ -31,6 +32,28 @@ export interface DB {
   seen: Record<string, Record<string, number>>;
   /** Change point price library (Costing only). */
   cpLibrary: CpPrice[];
+  /** Purchase Requisition lines (Costing only): compressors priced from these, spikes read from these. */
+  prLines: PrLine[];
+}
+
+/** Five quarters of PR lines per compressor (ending at today's landed level), and a few for controllers and motors. */
+function seedPr(): PrLine[] {
+  const out: PrLine[] = [];
+  const dates = ['2025-11-12', '2026-02-10', '2026-05-14', '2026-08-11', '2026-10-28'];
+  const cp: [string, number][] = [['CMP-GMCC-089A', 0.82], ['CMP-GMCC-089B', 0.85], ['CMP-GMCC-108A', 1], ['CMP-GMCC-108B', 1.04], ['CMP-GMCC-120A', 1.18], ['CMP-GMCC-133A', 1.32]];
+  const trend = [0.93, 0.95, 0.97, 0.985, 1];
+  cp.forEach(([pc, f], i) => dates.forEach((d, q) => out.push({ id: 'PR-' + (5000 + i * 10 + q), pc, vendor: 'GMCC India', date: d, qty: 1500 + ((i * 7 + q * 3) % 5) * 250, rate: Math.round(8312 * f * trend[q]) })));
+  // Other part codes: steady, except one spike (outdoor fan motor +13%) and one drop (12K controller −12%).
+  const bo: [string, string, number, number[]][] = [
+    ['PCB-MGM-I470', 'Megmeet', 805, [0.97, 0.99, 1, 1.01]],
+    ['PCB-MGM-I330', 'Megmeet', 690, [1.01, 1, 1.02, 0.89]],
+    ['PCB-MGM-O680', 'Megmeet', 1540, [0.98, 1, 0.99, 1.02]],
+    ['IFM-WEL-57CU', 'Welling', 668, [0.99, 1, 1.01, 1.02]],
+    ['OFM-WEL-165', 'Welling', 872, [0.99, 1, 1.01, 1.13]],
+    ['OFM-WEL-120', 'Welling', 780, [1, 1.01, 0.99, 1.03]],
+  ];
+  bo.forEach(([pc, vendor, base, f], i) => f.forEach((x, q) => out.push({ id: 'PR-' + (6000 + i * 10 + q), pc, vendor, date: dates[q + 1], qty: 2000 + q * 500, rate: Math.round(base * x) })));
+  return out;
 }
 
 /** Prices Costing put on change points in past quotes. */
@@ -133,6 +156,7 @@ export function freshDB(): DB {
     ],
     seen: {},
     cpLibrary: seedLibrary(),
+    prLines: seedPr(),
   };
 }
 
@@ -145,7 +169,7 @@ export function loadDB(): DB {
     const s = storage()?.getItem(STORE_KEY);
     if (s) {
       const db = JSON.parse(s) as DB;
-      if (db && Array.isArray(db.requests) && db.requests.every((r) => r.group && r.revisions) && db.outbox && db.cpLibrary && db.timelines && db.featurePrices) return db;
+      if (db && Array.isArray(db.requests) && db.requests.every((r) => r.group && r.revisions) && db.outbox && db.cpLibrary && db.prLines && db.timelines && db.featurePrices) return db;
     }
   } catch { /* corrupt or blocked storage: fall back to seed */ }
   return freshDB();

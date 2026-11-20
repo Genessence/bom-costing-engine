@@ -11,6 +11,7 @@ import { useSession } from '../../state/session';
 import { useToast } from '../../state/toasts';
 import { useUiState } from '../../state/uiMemory';
 import { useLoad } from '../../state/useLoad';
+import { CompressorPrTable } from '../costing/CompressorPr';
 
 const colorOf = (code: CommodityCode) => (COLORS as Record<string, string>)[code] || '#465650';
 const STRUCT_LABEL: Record<string, string> = { import: 'Imported, duty stack', lme: 'LME linked', domestic: 'Domestic index', polymer: 'Polymer index', fx: 'Currency', flat: 'Supplier rate' };
@@ -130,6 +131,7 @@ function Master() {
           </div></div>
         </div>
       </div>
+      <CompressorPrTable />
       {upload ? <UploadDrawer onClose={() => setUpload(false)} /> : null}
     </>
   );

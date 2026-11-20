@@ -466,9 +466,16 @@ export const MODULES: { id: ModuleId; label: string }[] = [
   { id: 'history', label: 'Quote history' }, { id: 'brands', label: 'Brands' }, { id: 'library', label: 'Library' }, { id: 'outbox', label: 'Outbox' }, { id: 'admin', label: 'Admin' },
 ];
 export const ZONE_NAME: Record<string, string> = { coil: 'Heat exchanger coil', fan: 'Fan & motor', body: 'Body mouldings', louver: 'Louvers & swing', plate: 'Mounting plate', pcb: 'Electronics', cabinet: 'Cabinet', base: 'Base & mounts', comp: 'Compressor', pipe: 'Piping & refrigerant' };
-export const SIM_KEYS: [CommodityCode, string][] = [['CU', 'Copper'], ['AL', 'Aluminium'], ['FX', 'INR per USD'], ['ST', 'Steel'], ['PL', 'Resin'], ['CP', 'Compressor CIF'], ['RF', 'Refrigerant']];
+export const SIM_KEYS: [CommodityCode, string][] = [['CU', 'Copper'], ['AL', 'Aluminium'], ['FX', 'INR per USD'], ['ST', 'Steel'], ['PL', 'Resin'], ['CP', 'Compressor (PR rate)'], ['RF', 'Refrigerant']];
 export const ENGINEERS = ['ritika', 'arjun', 'sana', 'kabir', 'nikhil', 'meera'];
 /** Rates the demo "Rates_Q4_FY27.xlsx" sheet contains. */
 export const UPLOAD_SHEET: RateSnapshot = { CU: 15000, AL: 3300, FX: 95.5, ST: 47500, PL: 1560, CP: 73, RF: 530 };
 export const UPLOAD_FILE = 'Rates_Q4_FY27.xlsx';
 export const matColor = (m: string): string => (COLORS as Record<string, string>)[m] || '#9AA8A1';
+
+/* Annual forecast volume (sets) per brand model, for the PR spike where-used totals. Demo numbers. */
+export const FORECAST_VOLUME: Record<string, number> = {
+  'M-DK18': 42000, 'M-VL18': 60000, 'M-VL12': 38000, 'M-VL18-5S': 24000, 'M-VL22': 18000, 'M-VL18-HC': 9000,
+  'M-LG24': 21000, 'M-GD12': 30000, 'M-HT18': 16000, 'M-PN18': 14000, 'M-WP12': 26000,
+};
+export const volumeOf = (modelId: string) => FORECAST_VOLUME[modelId] ?? 10000;

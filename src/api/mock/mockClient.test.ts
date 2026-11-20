@@ -6,6 +6,8 @@ import { ApiError } from '../client';
 import { modelInput, quote } from '../../domain/engine';
 import { FEATURE_PRICES, MODELS, SAP_LPP } from '../../domain/seed';
 import { moveMilestone } from '../../domain/timeline';
+import { quarterOf } from '../../domain/cpLibrary';
+import { spikeFor, spikes } from '../../domain/pr';
 
 const mk = () => createMockClient({ db: freshDB(), persist: false, latency: () => 0 });
 const vl = MODELS.find((m) => m.id === 'M-VL18')!;
@@ -270,6 +272,26 @@ describe('mock API', () => {
     const v = await api.saveVersion(r.id, { input: { spec: cur.spec, changes: cur.changes, parts: cur.parts }, snap, lpp: {}, features: FEATURE_PRICES, priceMode: 'lpp', total: q.total, material: q.material, source: 'AICM', basis: 'Q3-2026', note: '' });
     await api.sendMail(v.id, { to: ['buyer@voltas.example'], cc: [] });
     expect((await api.cpLibrary()).at(-1)!.approved).toBe(true);
+  });
+
+  it('PR lines are Costing only; a simulated PR line becomes a spike; the audit log carries no rate', async () => {
+    const api = mk();
+    for (const who of ['rahul', 'navdeep', 'ritika', 'admin']) {
+      await api.login(who);
+      await expect(api.prLines()).rejects.toMatchObject({ status: 403 });
+      await expect(api.addPrLine({ pc: 'OFM-WEL-120', vendor: 'x', date: '2026-11-20', qty: 1, rate: 1 })).rejects.toMatchObject({ status: 403 });
+    }
+    await api.login('vivek');
+    const seeded = await api.prLines();
+    for (const pc of ['CMP-GMCC-089A', 'CMP-GMCC-108A', 'CMP-GMCC-133A']) expect(new Set(seeded.filter((l) => l.pc === pc).map((l) => quarterOf(l.date))).size).toBe(5);
+    expect(spikes(seeded).filter((x) => x.dir).map((x) => [x.pc, x.dir])).toEqual([['OFM-WEL-165', 'up'], ['PCB-MGM-I330', 'down']]);
+    await expect(api.addPrLine({ pc: 'OFM-WEL-120', vendor: 'Welling', date: '20-11-2026', qty: 1, rate: 900 })).rejects.toMatchObject({ status: 400 });
+    await expect(api.addPrLine({ pc: 'OFM-WEL-120', vendor: 'Welling', date: '2026-11-20', qty: 1, rate: -5 })).rejects.toMatchObject({ status: 400 });
+    await api.addPrLine({ pc: 'OFM-WEL-120', vendor: 'Welling', date: '2026-11-20', qty: 1000, rate: 930 });
+    const s = spikeFor(await api.prLines(), 'OFM-WEL-120')!;
+    expect(s.dir).toBe('up');
+    await api.login('rahul');
+    expect((await api.audit()).some((a) => /₹|930/.test(a.a + a.obj))).toBe(false);
   });
 
   it('a lead cannot approve the seeded 22K 5S INV while required fields are blank or a TBD has no owner', async () => {

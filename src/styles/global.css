@@ -504,3 +504,6 @@ body:has(.scrim) .api-pill{right:auto;left:18px}
 .pop summary{cursor:pointer;color:var(--pine-3);list-style:none}
 .pop summary::-webkit-details-marker{display:none}
 .pop[open] .pop-b{position:absolute;right:0;top:20px;z-index:30;background:var(--paper);border:1px solid var(--line);border-radius:var(--r-sm);box-shadow:0 12px 30px rgba(0,0,0,.15);padding:6px;min-width:320px;text-align:left}
+.on-row td{background:var(--mint-wash)}
+.on-col{background:var(--mint-wash)}
+.sel-row td{box-shadow:inset 0 2px 0 var(--pine),inset 0 -2px 0 var(--pine)}.sel-row td:first-child{box-shadow:inset 3px 0 0 var(--pine),inset 0 2px 0 var(--pine),inset 0 -2px 0 var(--pine)}

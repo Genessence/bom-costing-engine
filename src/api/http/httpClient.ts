@@ -73,6 +73,8 @@ export function createHttpClient(baseUrl: string): ApiClient {
     markSeen: (id) => send('POST', `/api/requests/${enc(id)}/seen`, {}),
     outbox: () => send('GET', '/api/outbox'),
     cpLibrary: () => send('GET', '/api/costing/change-point-prices'),
+    prLines: () => send('GET', '/api/costing/pr-lines'),
+    addPrLine: (input) => send('POST', '/api/costing/pr-lines', input),
     audit: () => send('GET', '/api/audit?limit=50'),
     resetDemo: () => send('POST', '/api/admin/reset-demo', {}),
   };

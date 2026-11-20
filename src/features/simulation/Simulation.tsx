@@ -9,6 +9,7 @@ import type { CommodityCode, RateSnapshot, SimPct } from '../../domain/types';
 import { useSession } from '../../state/session';
 import { useToast } from '../../state/toasts';
 import { useUiState } from '../../state/uiMemory';
+import { PrQuarterPicker } from '../costing/CompressorPr';
 
 interface SimState { pct: SimPct; models: string[]; focus: string; name: string }
 const ZERO: SimPct = { CU: 0, AL: 0, FX: 0, ST: 0, PL: 0, CP: 0, RF: 0 };
@@ -31,7 +32,12 @@ export function copperPresetPct(base: RateSnapshot): number {
 
 export function Simulation() {
   const { snap: base, ctx, basisLabel, data, refresh } = useSession();
-  const compute = (m: (typeof MODELS)[number], snap: RateSnapshot) => quoteModel(m, { ...ctx, snap });
+  // Compressors are priced from their PR rate; the compressor slider moves those PR rates by the same %.
+  const compute = (m: (typeof MODELS)[number], snap: RateSnapshot) => {
+    const f = snap.CP / base.CP;
+    const pr = ctx.pr ? Object.fromEntries(Object.entries(ctx.pr).map(([k, v]) => [k, v * f])) : undefined;
+    return quoteModel(m, { ...ctx, snap, pr });
+  };
   const toast = useToast();
   const [S, setS] = useUiState<SimState>('sim', () => ({ pct: { ...ZERO }, models: ['M-DK18', 'M-VL18', 'M-LG24', 'M-GD12'], focus: 'M-DK18', name: 'Copper spike scenario' }));
   const [saving, setSaving] = useState(false);
@@ -50,7 +56,7 @@ export function Simulation() {
     if (p === 'meeting') { pct.CU = copperPresetPct(base); name = 'Copper ₹1,700/kg'; toast('Copper set to about ₹1,700/kg landed, the case raised in the meeting'); }
     if (p === 'rupee') { pct.FX = 3; name = 'Rupee weakens 3%'; }
     if (p === 'soft') { pct.CU = -8; pct.AL = -8; pct.ST = -8; name = 'Metals soften 8%'; }
-    if (p === 'duty') { pct.CP = 10; name = 'Compressor CIF +10%'; }
+    if (p === 'duty') { pct.CP = 10; name = 'Compressor PR rate +10%'; }
     upd({ pct, name });
   };
   const toggleModel = (id: string, on: boolean) => {
@@ -78,20 +84,29 @@ export function Simulation() {
         <button className="btn sm" onClick={() => preset('meeting')}>Copper to ₹1,700/kg landed</button>
         <button className="btn sm" onClick={() => preset('rupee')}>Rupee weakens 3%</button>
         <button className="btn sm" onClick={() => preset('soft')}>Metals soften 8%</button>
-        <button className="btn sm" onClick={() => preset('duty')}>Compressor CIF +10%</button>
+        <button className="btn sm" onClick={() => preset('duty')}>Compressor PR rate +10%</button>
       </div>
       <div className="grid g-main">
         <div className="grid" style={{ alignContent: 'start' }}>
           <div className="panel"><div className="panel-h"><h3>Rate changes</h3><span className="small muted">Copper landed {fmt.inr(cuL)}/kg → <b className={cuS > cuL ? 'diff-up' : cuS < cuL ? 'diff-dn' : ''}>{fmt.inr(cuS)}/kg</b></span></div><div className="panel-b">
             {SIM_KEYS.map(([k, l]) => { const c = COMMODITIES.find((q) => q.code === k)!; return (
               <div className="sl" key={k}>
-                <span><Swatch color={tone(k)}>{l}</Swatch><div className="small muted num">{fmtIdx(base[k])} → {fmtIdx(scen[k])} {c.unit}</div></span>
+                <span><Swatch color={tone(k)}>{l}</Swatch><div className="small muted num">{k === 'CP' && ctx.pr ? 'PR ' + ctx.prQuarter + ', every compressor part code' : fmtIdx(base[k]) + ' → ' + fmtIdx(scen[k]) + ' ' + c.unit}</div></span>
                 <input type="range" min={-30} max={30} step={0.5} value={S.pct[k]} data-sim={k} aria-label={l + ' change percent'}
                   aria-valuetext={(S.pct[k] > 0 ? '+' : '') + S.pct[k].toFixed(1) + '%'}
                   onChange={(e) => { const v = parseFloat(e.target.value); setS((s) => ({ ...s, pct: { ...s.pct, [k]: v } })); }} />
                 <span className="val num">{S.pct[k] > 0 ? '+' : ''}{S.pct[k].toFixed(1)}%</span>
               </div>); })}
           </div></div>
+          {ctx.pr ? (
+            <div className="panel"><div className="panel-h"><h3>Compressors in this scenario</h3><PrQuarterPicker id="prQsim" /></div><div className="panel-b" style={{ overflowX: 'auto' }}>
+              <table className="tbl"><thead><tr><th>Part code</th><th className="r">PR rate {ctx.prQuarter}</th><th className="r">Scenario</th><th>Used by</th></tr></thead><tbody>
+                {Object.entries(ctx.pr).map(([pc, v]) => { const users = MODELS.filter((m) => S.models.includes(m.id) && compute(m, base).lines.some((l) => l.type === 'cp' && l.partCode === pc)); return (
+                  <tr key={pc}><td><b>{pc}</b></td><td className="r num">{fmt.inr(v)}</td><td className={'r num ' + (S.pct.CP > 0 ? 'diff-up' : S.pct.CP < 0 ? 'diff-dn' : '')}>{fmt.inr(v * (1 + S.pct.CP / 100))}</td>
+                    <td className="small">{users.length ? users.map((m) => m.code).join(', ') : <span className="muted">No model in scenario</span>}</td></tr>); })}
+              </tbody></table>
+            </div></div>
+          ) : null}
           <div className="panel"><div className="panel-h"><h3>Effect on quotes</h3><span className="small muted">Per set, IDU + ODU</span></div><div className="panel-b" style={{ overflowX: 'auto' }}>
             <table className="tbl"><thead><tr><th></th><th>Model</th><th className="r">Baseline</th><th className="r">Scenario</th><th className="r">Change</th></tr></thead><tbody>
               {MODELS.map((m) => { const on = S.models.includes(m.id), row = rows.find((r) => r.m.id === m.id); return (

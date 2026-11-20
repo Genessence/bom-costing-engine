@@ -7,6 +7,7 @@ import type {
 
 import type { Item, ItemHit } from '../domain/itemMaster';
 import type { CpPrice } from '../domain/cpLibrary';
+import type { PrLine } from '../domain/pr';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -115,6 +116,10 @@ export interface ApiClient {
   markSeen(id: string): Promise<Request>;
   /** GET /api/costing/change-point-prices — the change point price library (Costing only) */
   cpLibrary(): Promise<CpPrice[]>;
+  /** GET /api/costing/pr-lines — Purchase Requisition lines (Costing only) */
+  prLines(): Promise<PrLine[]>;
+  /** POST /api/costing/pr-lines — add a PR line (Costing only; used by "Simulate spike") */
+  addPrLine(input: Omit<PrLine, 'id'>): Promise<PrLine>;
   /** GET /api/outbox — every mock email; quotation bodies only for Costing */
   outbox(): Promise<OutboxMail[]>;
   /** GET /api/audit */

@@ -290,6 +290,8 @@ export interface CostLine {
   estimated?: boolean;
   partCode?: string;
   cpFactor?: number;
+  /** Compressor priced from its Purchase Requisition rate. */
+  prRate?: boolean;
 }
 export type Weights = Record<WeightCode, number>;
 export type ByMaterial = Record<WeightCode | 'CP' | 'BO', number>;
@@ -319,7 +321,14 @@ export interface QuoteOptions {
   cpCost?: Record<string, number>;
   partPrice?: Record<string, number>;
 }
-export interface QuoteCtx { snap: RateSnapshot; lpp: LppMap; features: FeaturePrices }
+export interface QuoteCtx {
+  snap: RateSnapshot; lpp: LppMap; features: FeaturePrices;
+  /** Compressor PR rate per part code for the chosen quarter (Costing only). When set, a compressor with a PR rate
+      is priced from it instead of the landed-rate × factor model. */
+  pr?: Record<string, number>;
+  /** The quarter `pr` comes from, for labels. */
+  prQuarter?: string;
+}
 export interface CostResult {
   base: ChassisResult;
   self: ChassisResult;

@@ -612,6 +612,23 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
 
     cpLibrary: () => call('GET', '/api/costing/change-point-prices', () => { allow('costing:read', 'Change point prices are visible to the costing team only'); return DB.cpLibrary; }, 180),
 
+    prLines: () => call('GET', '/api/costing/pr-lines', () => { allow('costing:read', 'Purchase Requisition rates are visible to the costing team only'); return DB.prLines; }, 200),
+
+    addPrLine: (input) => call('POST', '/api/costing/pr-lines', () => {
+      const u = allow('costing:write', 'Only the costing team can add Purchase Requisition lines');
+      const pc = String(input.pc ?? '').trim().toUpperCase();
+      if (!/^[A-Z0-9][A-Z0-9-]{2,40}$/.test(pc)) throw new ApiError(400, 'Enter a valid part code');
+      const vendor = String(input.vendor ?? '').trim().slice(0, 80);
+      if (!vendor) throw new ApiError(400, 'Enter the vendor');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(input.date))) throw new ApiError(400, 'Enter the PR date as YYYY-MM-DD');
+      if (!Number.isInteger(input.qty) || input.qty < 1 || input.qty > 1e7) throw new ApiError(400, 'Quantity is a whole number of units');
+      if (!Number.isFinite(input.rate) || input.rate <= 0 || input.rate > 1e7) throw new ApiError(400, 'Rate is a positive number of rupees');
+      const line = { id: 'PR-' + ++seq, pc, vendor, date: input.date, qty: input.qty, rate: Math.round(input.rate * 100) / 100, note: input.note ? String(input.note).slice(0, 200) : undefined };
+      DB.prLines.push(line);
+      audit(u.id, 'Added Purchase Requisition line', pc); // no rate: the audit log is visible to every role
+      return line;
+    }, 220),
+
     outbox: () =>
       call('GET', '/api/outbox', () => {
         const u = me();

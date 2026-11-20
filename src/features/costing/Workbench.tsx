@@ -18,6 +18,7 @@ import { useUiState } from '../../state/uiMemory';
 import { useLoad } from '../../state/useLoad';
 import { UnitArt } from './UnitArt';
 import { historyFor, lastPrice } from '../../domain/cpLibrary';
+import { CompressorPrPanel } from './CompressorPr';
 
 const model = (id: string) => MODELS.find((m) => m.id === id)!;
 const WEIGHT_KEYS: WeightCode[] = ['CU', 'AL', 'ST', 'PL', 'RF'];
@@ -83,7 +84,7 @@ function Bench({ x }: { x: Request }) {
   const base = BASE_MODELS.find((b) => b.id === c.baseModel);
   const iduCh = IDU_CHASSIS[spec.iduCh] ? spec.iduCh : m.idu, oduCh = ODU_CHASSIS[spec.oduCh] ? spec.oduCh : m.odu;
   const rateTxt = (l: CostLine) => l.type === 'mat' ? `${fmt.n(l.kg, 2)} kg × ${fmt.inr(R[l.m as MatCode], 1)}/kg`
-    : l.type === 'cp' ? `Landed ${fmt.inr(R.CP)} × ${fmt.n(l.cpFactor ?? 1, 2)}`
+    : l.type === 'cp' ? (l.prRate ? `PR rate ${ctx.prQuarter ?? ''}, ${l.partCode}` : `Landed ${fmt.inr(R.CP)} × ${fmt.n(l.cpFactor ?? 1, 2)}`)
       : (w.priceMode === 'lpp' ? 'LPP ' : 'SAP avg ') + fmt.inr(w.priceMode === 'lpp' ? l.lpp : l.avg);
   const autoTotal = c.changeRows.filter((r) => r.auto).reduce((a, b) => a + b.effect, 0);
   const manualTotal = c.changeRows.filter((r) => !r.auto).reduce((a, b) => a + b.effect, 0);
@@ -312,6 +313,7 @@ function Bench({ x }: { x: Request }) {
             <p className="small muted" style={{ marginBottom: 0 }}>{COIL_NOTE}</p>
           </div></div>
 
+          <CompressorPrPanel pc={c.lines.find((l) => l.type === 'cp')?.partCode} />
           <div className="panel"><div className="panel-h"><h3>Rates used</h3><Link to="/commodities" className="small">Commodity master</Link></div><div className="panel-b"><table className="tbl"><tbody>
             {(['CU', 'AL', 'ST', 'PL', 'RF', 'CP'] as MatCode[]).map((k) => { const cm = COMMODITIES.find((q) => q.code === k)!; return (
               <tr key={k}><td><Swatch color={COLORS[k]}>{cm.name}</Swatch><div className="small muted">{fmtIdx(snap[k])} {cm.unit}</div></td>
@@ -358,6 +360,7 @@ function Bench({ x }: { x: Request }) {
   );
 }
 
+const sgn = (v: number) => (v < 0 ? '−' : '') + fmt.inr(Math.abs(v));
 /* A manual change point's cost, pre-filled from the change point price library with its quarter and history. */
 function CpCell({ r, lib, onCommit }: { r: { id: string; label: string; from: string; to: string; priced: boolean; effect: number }; lib: import('../../domain/cpLibrary').CpPrice[]; onCommit(v: string): Promise<string | null> }) {
   const lp = lastPrice(lib.filter((e) => e.rm !== r.id || e.approved), r);
@@ -366,12 +369,12 @@ function CpCell({ r, lib, onCommit }: { r: { id: string; label: string; from: st
     <span className="cp-cell">
       <MoneyCell key={r.id + ':' + (r.priced ? r.effect : '') + ':' + (lp?.id ?? '')} id={'cp-' + r.id} label={'Cost effect for ' + (r.label || 'change point')}
         value={r.priced ? Math.round(r.effect) : null} suggest={!r.priced && lp ? lp.price : null} onCommit={onCommit} />
-      {lp ? <span className={'small ' + (lp.stale ? 'warn-t' : 'muted')}>{r.priced ? 'Last' : 'Pre-filled from'} {fmt.inr(lp.price)}, {lp.quarter}{lp.approved ? '' : ' (not yet sent)'}{lp.stale ? ': more than a quarter old, check it' : ''}</span>
+      {lp ? <span className={'small ' + (lp.stale ? 'warn-t' : 'muted')}>{r.priced ? 'Last' : 'Pre-filled from'} {sgn(lp.price)}, {lp.quarter}{lp.approved ? '' : ' (not yet sent)'}{lp.stale ? ': more than a quarter old, check it' : ''}</span>
         : <span className="small muted">No price in the library yet</span>}
       {hist.length ? (
         <details className="pop"><summary className="small">History ({hist.length})</summary>
           <div className="pop-b"><table className="tbl"><thead><tr><th>Quarter</th><th>Model</th><th className="r">Price</th><th>By</th></tr></thead><tbody>
-            {hist.map((e) => <tr key={e.id}><td className="small">{e.quarter}<div className="muted">{e.date}</div></td><td className="small">{model(e.model)?.code ?? e.model}<div className="muted">{e.rm}</div></td><td className="r num">{fmt.inr(e.price)}</td><td className="small">{person(e.by).name.split(' ')[0]}{e.approved ? '' : <div className="warn-t">draft</div>}</td></tr>)}
+            {hist.map((e) => <tr key={e.id}><td className="small">{e.quarter}<div className="muted">{e.date}</div></td><td className="small">{model(e.model)?.code ?? e.model}<div className="muted">{e.rm}</div></td><td className="r num">{sgn(e.price)}</td><td className="small">{person(e.by).name.split(' ')[0]}{e.approved ? '' : <div className="warn-t">draft</div>}</td></tr>)}
           </tbody></table></div></details>
       ) : null}
     </span>

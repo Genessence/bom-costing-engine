@@ -4,6 +4,8 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 import { api, type CommodityState } from '../api';
 import { snapshotFrom } from '../domain/engine';
 import type { CpPrice } from '../domain/cpLibrary';
+import { quartersOf, ratesFor, type PrLine } from '../domain/pr';
+import { useUiState } from './uiMemory';
 import { COMMODITIES, FEATURE_PRICES, MODELS, QUARTER_BASIS } from '../domain/seed';
 import type {
   ApprovedPart, AuditEvent, FeaturePrices, LppMap, Notification, Person, QuoteCtx, RateMode, RateSnapshot, Request, Scenario, Version,
@@ -25,8 +27,10 @@ export interface Data {
   notifs: Notification[];
   /** Change point price library. Costing only. */
   cpLib: CpPrice[];
+  /** Purchase Requisition lines. Costing only. */
+  prLines: PrLine[];
 }
-const EMPTY: Data = { requests: [], versions: [], scenarios: [], audit: [], com: null, parts: [], lpp: {}, features: null, notifs: [], cpLib: [] };
+const EMPTY: Data = { requests: [], versions: [], scenarios: [], audit: [], com: null, parts: [], lpp: {}, features: null, notifs: [], cpLib: [], prLines: [] };
 export const SEED_MANUAL = Object.fromEntries(COMMODITIES.map((c) => [c.code, c.q3])) as RateSnapshot;
 
 interface Session {
@@ -40,6 +44,10 @@ interface Session {
   /** What the engine needs to price anything right now. */
   ctx: QuoteCtx;
   setMode(m: RateMode): void;
+  /** PR quarter compressors are priced at ('' = latest). */
+  prQuarter: string;
+  prQuarters: string[];
+  setPrQuarter(q: string): void;
   login(uid: string): Promise<Person>;
   signOut(): void;
   refresh(...keys: (keyof Data)[]): Promise<void>;
@@ -59,6 +67,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<Person | null>(null);
   const [mode, setMode] = useState<RateMode>('aicm');
   const [data, setData] = useState<Data>(EMPTY);
+  const [prQ, setPrQuarter] = useUiState<string>('prQuarter', () => '');
   const dataRef = useRef(data);
   dataRef.current = data;
 
@@ -76,6 +85,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       case 'lpp': return { lpp: await api.sapLpp(codesInUse(cur.parts, cur.requests)) };
       case 'notifs': return { notifs: await api.notifications() };
       case 'cpLib': return { cpLib: await api.cpLibrary() };
+      case 'prLines': return { prLines: await api.prLines() };
     }
   }, []);
 
@@ -88,7 +98,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const r = await api.login(uid);
     const costing = r.user.role === 'costing';
     const first: (keyof Data)[] = ['requests', 'audit', 'parts', 'notifs'];
-    if (costing) first.push('versions', 'com', 'scenarios', 'features', 'cpLib');
+    if (costing) first.push('versions', 'com', 'scenarios', 'features', 'cpLib', 'prLines');
     const loaded = Object.assign({ ...EMPTY }, ...(await Promise.all(first.map((k) => fetchKey(k, 'aicm', EMPTY))))) as Data;
     if (costing) Object.assign(loaded, await fetchKey('lpp', 'aicm', loaded));
     setData(loaded);
@@ -105,9 +115,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       ? 'AICM, ' + QUARTER_BASIS.label
       : 'Manual rates' + (data.com?.manualFile ? ' from ' + data.com.manualFile : '');
     const snap = snapshotFrom(mode, manual);
-    const ctx: QuoteCtx = { snap, lpp: data.lpp, features: data.features ?? FEATURE_PRICES };
-    return { user, mode, data, manual, snap, basisLabel, ctx, setMode, login, signOut, refresh, patch };
-  }, [user, mode, data, login, signOut, refresh, patch]);
+    const cpLines = data.prLines.filter((l) => l.pc.startsWith('CMP-'));
+    const prQuarters = quartersOf(cpLines);
+    const prQuarter = prQ && prQuarters.includes(prQ) ? prQ : prQuarters[prQuarters.length - 1] ?? '';
+    const pr = cpLines.length ? ratesFor(cpLines, prQuarter) : undefined;
+    const ctx: QuoteCtx = { snap, lpp: data.lpp, features: data.features ?? FEATURE_PRICES, pr, prQuarter: pr ? prQuarter : undefined };
+    return { user, mode, data, manual, snap, basisLabel, ctx, setMode, prQuarter, prQuarters, setPrQuarter, login, signOut, refresh, patch };
+  }, [user, mode, data, prQ, setPrQuarter, login, signOut, refresh, patch]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

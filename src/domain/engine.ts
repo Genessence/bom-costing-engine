@@ -191,6 +191,11 @@ function cpFactorFor(spec: Spec): number | undefined {
   const byPc = spec.cpPc ? partByCode(spec.cpPc) : undefined;
   return byPc?.cpFactor;
 }
+/** Compressor part code on the spec (from its model, else the part code field). */
+export function cpCodeFor(spec: Spec): string | undefined {
+  const byModel = APPROVED_PARTS.find((p) => p.slot === 'cp' && sameVal(p.model, spec.cpModel));
+  return byModel?.pc ?? (spec.cpPc ? partByCode(spec.cpPc)?.pc ?? spec.cpPc : undefined);
+}
 
 /* ----- chassis engine (one spec) ----- */
 const boScale = (x: number) => (x < 1 ? 0.86 : x > 1 ? 1.2 : 1);
@@ -207,7 +212,7 @@ export const GEOMETRY_KEYS = [
  * Prices one spec on its chassis. Blank or TBD numbers are borrowed from `fallback` (the base model's spec)
  * and listed in `borrowed`, so a half-filled spec still gives an estimate.
  */
-export function chassisCost(spec: Spec, fallback: Spec, R: LandedRates, lpp: LppMap, priceMode: PriceMode = 'lpp'): ChassisResult {
+export function chassisCost(spec: Spec, fallback: Spec, R: LandedRates, lpp: LppMap, priceMode: PriceMode = 'lpp', pr?: Record<string, number>): ChassisResult {
   const borrowed: string[] = [];
   const missing: string[] = [];
   const n = (k: string, len = false): number => {
@@ -250,12 +255,14 @@ export function chassisCost(spec: Spec, fallback: Spec, R: LandedRates, lpp: Lpp
   let cpFactor = cpFactorFor(spec);
   if (cpFactor == null) { cpFactor = cpFactorFor(fallback) ?? 1; borrowed.push('cpModel'); }
   const chargeG = chargeGrams(spec.rfCharge);
+  const cpPc = cpCodeFor(spec) ?? cpCodeFor(fallback);
+  const cpPr = pr && cpPc ? pr[cpPc] : undefined;
 
   const lines: CostLine[] = [];
   const byMat: ByMaterial = { CU: 0, AL: 0, ST: 0, PL: 0, RF: 0, CP: 0, BO: 0 };
   const weights: Weights = { CU: 0, AL: 0, ST: 0, PL: 0, RF: 0 };
   function add(unit: 'IDU' | 'ODU', l: BomLine, sc: number) {
-    let cost = 0, kg = 0, price = 0, avg = 0, estimated = false, partCode: string | undefined;
+    let cost = 0, kg = 0, price = 0, avg = 0, estimated = false, partCode: string | undefined, prRate = false;
     if (l.type === 'mat') {
       if (l.from === 'evap') kg = copper.evap.kg;
       else if (l.from === 'cond') kg = copper.cond.kg;
@@ -268,7 +275,9 @@ export function chassisCost(spec: Spec, fallback: Spec, R: LandedRates, lpp: Lpp
       byMat[l.m] += cost;
       weights[l.m] += kg;
     } else if (l.type === 'cp') {
-      cost = R.CP * cpFactor!;
+      if (cpPr != null) { cost = cpPr; prRate = true; } else cost = R.CP * cpFactor!;
+      price = avg = cost;
+      partCode = cpPc;
       byMat.CP += cost;
     } else {
       if (l.when === 'eev' && !eev) return;
@@ -285,7 +294,7 @@ export function chassisCost(spec: Spec, fallback: Spec, R: LandedRates, lpp: Lpp
     lines.push({
       unit, pc: l.pc + '-' + (unit === 'IDU' ? iduCode : oduCode), name: l.name, type: l.type,
       m: l.type === 'mat' ? l.m : undefined, kg, cost, lpp: price, avg, zone: l.zone, from: l.type === 'mat' ? l.from : undefined,
-      estimated, partCode, cpFactor: l.type === 'cp' ? cpFactor : undefined,
+      estimated, partCode, cpFactor: l.type === 'cp' ? cpFactor : undefined, prRate: prRate || undefined,
     });
   }
   IDU_LINES.forEach((l) => add('IDU', l, s));
@@ -360,8 +369,8 @@ export function quote(input: QuoteInput, ctx: QuoteCtx, opts: QuoteOptions = {})
   const priceMode = opts.priceMode || 'lpp';
   const { id: baseModel, spec: baseSpec } = baseSpecOf(input.spec);
   const spec = input.spec;
-  const base = chassisCost(baseSpec, baseSpec, R, ctx.lpp, priceMode);
-  const self = chassisCost(spec, baseSpec, R, ctx.lpp, priceMode);
+  const base = chassisCost(baseSpec, baseSpec, R, ctx.lpp, priceMode, ctx.pr);
+  const self = chassisCost(spec, baseSpec, R, ctx.lpp, priceMode, ctx.pr);
 
   // Geometry change points: apply each differing engine key to the base spec in turn; the step is its cost effect.
   const changeRows: ChangeRow[] = [];
@@ -374,7 +383,7 @@ export function quote(input: QuoteInput, ctx: QuoteCtx, opts: QuoteOptions = {})
       // to self − base. A blank/TBD value (borrowed from the base) or "7" vs "7.0" usually moves nothing; such a
       // step is only listed if it does move the cost. A blank part code is listed: it falls back to an estimate.
       cur = { ...cur, [k]: spec[k] ?? '' };
-      const now = chassisCost(cur, baseSpec, R, ctx.lpp, priceMode).material;
+      const now = chassisCost(cur, baseSpec, R, ctx.lpp, priceMode, ctx.pr).material;
       const effect = now - prev;
       prev = now;
       const unknown = isBlank(spec[k]) || isTbd(spec[k]) || isTbc(spec[k]);

@@ -9,21 +9,17 @@ import type { MatCode, WeightCode } from '../../domain/types';
 import { useSession } from '../../state/session';
 import { useToast } from '../../state/toasts';
 import { useUiState } from '../../state/uiMemory';
+import { SPIKE_PCT, spikes } from '../../domain/pr';
+import { PrSpikes } from './PrSpikes';
 
-interface BomState { code: string; state: 'idle' | 'loading' | 'done'; step: number; scen?: Scen }
-/* Demo-only "what if" view: moves the latest purchase price of each bought-out part so the screen can show
-   what Costing sees when prices jump or fall. Nothing is saved and SAP data is not changed. */
-type Scen = 'today' | 'up' | 'down';
-const SCENS: [Scen, string][] = [['today', 'Today'], ['up', 'Prices spike'], ['down', 'Prices drop']];
-const SPIKE = [0.31, 0.24, 0.18, 0.12, 0.06, 0.04], DROP = [0.22, 0.18, 0.12, 0.09, 0.05, 0.03];
-const scenFactor = (scen: Scen, i: number) => scen === 'up' ? 1 + SPIKE[Math.min(i, SPIKE.length - 1)] : scen === 'down' ? 1 - DROP[Math.min(i, DROP.length - 1)] : 1;
-const ALERT_PCT = 0.1; // a part 10% or more away from its SAP average gets flagged
+interface BomState { code: string; state: 'idle' | 'loading' | 'done'; step: number }
 const STEPS = ['Connecting to SAP (plant 1100)', 'Reading material BOM, IDU + ODU', 'Exploding multi-level BOM', 'Fetching last purchase prices', 'Mapping parts to commodities'];
 const WEIGHT_KEYS: WeightCode[] = ['CU', 'AL', 'ST', 'PL', 'RF'];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function Bom() {
-  const { ctx } = useSession();
+  const { ctx, data } = useSession();
+  const spikeOf = new Map(spikes(data.prLines).filter((x) => x.dir).map((x) => [x.pc, x]));
   const toast = useToast();
   const [b, setB] = useUiState<BomState>('bom', () => ({ code: MODELS[0].code, state: 'idle', step: 0 }));
   const [input, setInput] = useState(b.code);
@@ -35,20 +31,22 @@ export function Bom() {
     setInput(code);
     try {
       for (let i = 0; i < 5; i++) {
-        setB({ code, state: 'loading', step: i, scen: b.scen });
+        setB({ code, state: 'loading', step: i });
         if (i === 1) await api.sapBom(code);
         else if (i === 3) { const sp = specFor(m); await api.sapLpp([...Object.values(SLOT_KEY).map((k) => sp[k]).filter(Boolean), ...m.parts.map((p) => p.pc)]); }
         else await sleep(380);
       }
-      setB({ code, state: 'done', step: 5, scen: b.scen });
+      setB({ code, state: 'done', step: 5 });
       toast('BOM for ' + code + ' loaded from SAP');
     } catch (e) {
-      setB({ code, state: 'idle', step: 0, scen: b.scen });
+      setB({ code, state: 'idle', step: 0 });
       toast((e as Error).message, true);
     }
   };
 
   const m = MODELS.find((x) => x.code === b.code);
+  // "Simulate spike" targets the dearest bought-out part with a part code on the loaded model.
+  const simPc = m && b.state === 'done' ? quoteModel(m, ctx).lines.filter((l) => l.type === 'bo' && l.partCode && data.prLines.some((x) => x.pc === l.partCode)).sort((x, y) => y.lpp - x.lpp)[0]?.partCode : undefined;
   let body: JSX.Element | null = null;
   if (b.state === 'idle' || !m) {
     body = <div className="lock-note"><div className="ic" aria-hidden="true">⇅</div><div><b>Enter a model code and fetch its BOM from SAP.</b><div className="small">The BOM stays in SAP where the model is developed. This pulls the breakup, latest purchase prices and commodity weights.</div></div></div>;
@@ -61,34 +59,21 @@ export function Bom() {
     );
   } else {
     const cL = quoteModel(m, ctx, { priceMode: 'lpp' }), cA = quoteModel(m, ctx, { priceMode: 'avg' }), w = cL.weights;
-    const scen: Scen = b.scen ?? 'today';
-    // The dearest parts get the biggest moves, so the alert names a part that matters (controller, fan motor).
-    const rank = new Map(cL.lines.filter((l) => l.type === 'bo').sort((x, y) => y.lpp - x.lpp).map((l, i) => [l.pc, i]));
-    const rows = cL.lines.map((l) => {
-      if (l.type !== 'bo') return { l, lpp: l.lpp, gap: 0, pct: 0 };
-      const lpp = Math.round(l.lpp * scenFactor(scen, rank.get(l.pc) ?? 0));
-      return { l, lpp, gap: lpp - l.avg, pct: l.avg ? (lpp - l.avg) / l.avg : 0 };
-    });
+    // Bought-out lines are flagged from Purchase Requisition spikes on their part code (latest PR vs earlier average).
+    const rows = cL.lines.map((l) => { const sp = l.partCode ? spikeOf.get(l.partCode) : undefined; return { l, lpp: l.lpp, gap: l.type === 'bo' ? l.lpp - l.avg : 0, sp }; });
     const bo = rows.filter((r) => r.l.type === 'bo');
-    const shift = bo.reduce((a, r) => a + (r.lpp - r.l.lpp), 0);
-    const matLpp = cL.material + shift;
-    // Freight and warranty are % of material, margin is % of cost (contingency is capped and left as it is).
-    const quoteShift = shift * (1 + OVERHEADS.freightPct + OVERHEADS.warrantyPct) * (1 + OVERHEADS.marginPct);
-    const flagged = bo.filter((r) => Math.abs(r.pct) >= ALERT_PCT);
-    const up = flagged.filter((r) => r.pct > 0), dn = flagged.filter((r) => r.pct < 0);
+    const matLpp = cL.material;
+    const flagged = rows.filter((r) => r.sp);
+    const up = flagged.filter((r) => r.sp!.dir === 'up'), dn = flagged.filter((r) => r.sp!.dir === 'down');
+    const perSet = flagged.reduce((a, r) => a + (r.sp!.latest.rate - r.sp!.prevAvg), 0) * (1 + OVERHEADS.freightPct + OVERHEADS.warrantyPct) * (1 + OVERHEADS.marginPct);
     const totalW = WEIGHT_KEYS.reduce((a, k) => a + w[k], 0);
     body = (
       <>
-        {up.length ? (
-          <div className="note" role="alert" style={{ marginBottom: 16, background: 'var(--up-wash)', borderColor: '#F0C9C1', color: 'var(--ink)' }}>
-            <b className="diff-up">▲ {up.length} part{up.length > 1 ? 's' : ''} now cost {Math.round(ALERT_PCT * 100)}% or more above the SAP average.</b>{' '}
-            Biggest jump: {up.slice().sort((x, y) => y.pct - x.pct)[0].l.name} (+{Math.round(up.slice().sort((x, y) => y.pct - x.pct)[0].pct * 100)}%).
-            {' '}Quotes priced at LPP rise by about <b>{fmt.inr(Math.max(0, quoteShift))} per set</b>{scen !== 'today' ? ' compared with today' : ''}. Re-price open quotes that use these parts, and check with purchase before sending.
-          </div>
-        ) : dn.length ? (
-          <div className="note" role="status" style={{ marginBottom: 16, background: 'var(--down-wash)', borderColor: '#BFE5D1', color: 'var(--ink)' }}>
-            <b className="diff-dn">▼ {dn.length} part{dn.length > 1 ? 's' : ''} now cost {Math.round(ALERT_PCT * 100)}% or more below the SAP average.</b>{' '}
-            Quotes priced at LPP fall by about <b>{fmt.inr(Math.abs(Math.min(0, quoteShift)))} per set</b>{scen !== 'today' ? ' compared with today' : ''}. Room to sharpen the price, or a reason to ask why the brand's target is still higher.
+        {flagged.length ? (
+          <div className="note" role="alert" style={{ marginBottom: 16, background: up.length ? 'var(--up-wash)' : 'var(--down-wash)', borderColor: up.length ? '#F0C9C1' : '#BFE5D1', color: 'var(--ink)' }}>
+            {up.length ? <b className="diff-up">▲ {up.map((r) => r.l.partCode).join(', ')}: latest PR {Math.round(SPIKE_PCT * 100)}% or more above earlier PRs. </b> : null}
+            {dn.length ? <b className="diff-dn">▼ {dn.map((r) => r.l.partCode).join(', ')}: latest PR {Math.round(SPIKE_PCT * 100)}% or more below earlier PRs. </b> : null}
+            {' '}At the latest PR rates this model's quote moves about <b>{(perSet >= 0 ? '+' : '−') + fmt.inr(Math.abs(perSet))} per set</b>. See where-used above before re-pricing open quotes.
           </div>
         ) : null}
         <div className="grid g4" style={{ marginBottom: 16 }}>
@@ -100,7 +85,7 @@ export function Bom() {
         <div className="grid g-main">
           <div className="panel"><div className="panel-h"><h3>BOM breakup</h3><span className="small muted">{m.code}, plant 1100</span></div><div className="panel-b" style={{ overflowX: 'auto' }}>
             <table className="tbl"><thead><tr><th>Part</th><th>Unit</th><th>Commodity</th><th className="r">Qty / weight</th><th className="r">SAP moving avg</th><th className="r">LPP</th><th className="r">Gap</th></tr></thead><tbody>
-              {rows.map(({ l, lpp, gap, pct }) => { const big = l.type === 'bo' && Math.abs(pct) >= ALERT_PCT; return (
+              {rows.map(({ l, lpp, gap, sp }) => { const big = !!sp; const pct = sp?.pct ?? 0; return (
                 <tr key={l.pc} style={big ? { background: pct > 0 ? 'var(--up-wash)' : 'var(--down-wash)' } : undefined}>
                   <td><b>{l.name}</b><div className="small muted">{l.pc}</div></td>
                   <td><span className="chip">{l.unit}</span></td>
@@ -108,7 +93,7 @@ export function Bom() {
                   <td className="r num">{l.type === 'mat' ? fmt.n(l.kg, 2) + ' kg' : '1 no'}{l.estimated ? <div className="small warn-t">Part code missing</div> : l.partCode ? <div className="small muted">{l.partCode}</div> : null}</td>
                   <td className="r num">{l.type === 'bo' ? fmt.inr(l.avg) : <span className="muted small">Rate linked</span>}</td>
                   <td className="r num">{l.type === 'bo' ? fmt.inr(lpp) : <span className="muted small">Rate linked</span>}</td>
-                  <td className={'r num ' + (gap > 0 ? 'diff-up' : gap < 0 ? 'diff-dn' : '')}>{l.type === 'bo' ? <>{(gap >= 0 ? '+' : '−') + fmt.inr(Math.abs(gap))}{big ? <div className="small">{pct > 0 ? '▲ +' : '▼ −'}{Math.round(Math.abs(pct) * 100)}%</div> : null}</> : ''}</td>
+                  <td className={'r num ' + (gap > 0 ? 'diff-up' : gap < 0 ? 'diff-dn' : '')}>{l.type === 'bo' ? <>{(gap >= 0 ? '+' : '−') + fmt.inr(Math.abs(gap))}{big ? <div className="small">PR {pct > 0 ? '▲ +' : '▼ −'}{Math.round(Math.abs(pct) * 100)}%</div> : null}</> : ''}</td>
                 </tr>); })}
             </tbody></table></div></div>
           <div className="grid" style={{ alignContent: 'start' }}>
@@ -136,13 +121,9 @@ export function Bom() {
           <span className="small muted" style={{ alignSelf: 'flex-end' }}>Try {MODELS.slice(1, 4).map((mm, i) => (
             <span key={mm.code}>{i ? ', ' : ''}<a href="#" onClick={(e) => { e.preventDefault(); if (b.state !== 'loading') { setInput(mm.code); void fetchBom(mm.code); } }}>{mm.code}</a></span>
           ))}</span>
-          <div className="field" style={{ marginLeft: 'auto' }}><span className="small muted" id="scenL">Price scenario (demo)</span>
-            <div className="seg" role="group" aria-labelledby="scenL">
-              {SCENS.map(([k, l]) => <button type="button" key={k} className={(b.scen ?? 'today') === k ? 'on' : ''} aria-pressed={(b.scen ?? 'today') === k} onClick={() => setB({ ...b, scen: k })}>{l}</button>)}
-            </div></div>
         </form>
-        {(b.scen ?? 'today') !== 'today' ? <div className="panel-b small muted" style={{ paddingTop: 0 }}>Demo view: latest purchase prices are moved {b.scen === 'up' ? 'up 4–31%' : 'down 3–22%'} to show what Costing sees. Nothing is saved and quotes are not changed.</div> : null}
       </div>
+      <PrSpikes simulatePc={simPc} />
       {body}
     </>
   );
