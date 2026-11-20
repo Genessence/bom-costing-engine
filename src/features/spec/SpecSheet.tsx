@@ -188,7 +188,7 @@ function Sheet({ x }: { x: Request }) {
       if (n) await api.saveSpec(x.id, patchOut());
       await api.submitSpec(x.id);
       await refresh('requests', 'audit');
-      toast(check.canApprove ? 'Submitted. The team lead has been notified.' : 'Submitted. The lead can\'t approve until the blank and TBD fields are resolved.');
+      toast(check.canApprove ? 'Submitted. The R&D head has been notified.' : 'Submitted. The R&D head can\'t approve until the blank and TBD fields are resolved.');
       nav('/requests/' + x.id);
     } catch (e) { toast((e as Error).message, true); setBusy(null); }
   };

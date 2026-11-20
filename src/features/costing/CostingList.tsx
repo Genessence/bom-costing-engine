@@ -21,7 +21,7 @@ export function CostingList() {
       return (
         <>
           <div className="page-head">
-            <div className="t"><h1>Costing</h1><p>Costing opens once a team lead approves the spec. Each quote starts from the base model's chassis cost, then adds the change points, new parts and cost-impact features on the spec.</p></div>
+            <div className="t"><h1>Costing</h1><p>Costing opens once the R&D head approves the spec. Each quote starts from the base model's chassis cost, then adds the change points, new parts and cost-impact features on the spec.</p></div>
             <span className={'chip ' + (mode === 'aicm' ? 'mint' : 'warn')}><span className="d"></span>{basisLabel}</span>
           </div>
           <div className="panel" style={{ marginBottom: 16 }}><div className="panel-h"><h3>Ready for costing</h3></div><div className="panel-b" style={{ overflowX: 'auto' }}>

@@ -148,7 +148,7 @@ function Timeline({ m, ms, onSaved }: { m: Model; ms: Milestone[]; onSaved(ms: M
       {late.length ? <div className="note warn-note" role="status"><b>{late.length} milestone{late.length > 1 ? 's' : ''} late:</b> {late.map((x) => x.name + ' (due ' + x.date + ')').join(', ')}.</div> : null}
       <div className="panel"><div className="panel-h"><h3>Gantt</h3><span className="small muted">Today {TODAY}</span></div>
         <div className="panel-b" style={{ overflowX: 'auto' }}><Gantt ms={ms} /></div></div>
-      <div className="panel"><div className="panel-h"><h3>Milestones</h3>{editable ? <span className="small muted">Change a date and every later milestone moves by the same days</span> : <span className="small muted">Read-only: team leads and R&amp;D edit dates</span>}</div>
+      <div className="panel"><div className="panel-h"><h3>Milestones</h3>{editable ? <span className="small muted">Change a date and every later milestone moves by the same days</span> : <span className="small muted">Read-only: R&D heads and R&amp;D edit dates</span>}</div>
         <div className="panel-b" style={{ overflowX: 'auto' }}>
           <table className="tbl"><thead><tr><th>Milestone</th><th>Planned date</th><th className="r">Gap</th><th>Status</th></tr></thead><tbody>
             {ms.map((x, i) => {

@@ -434,7 +434,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
 
     saveTimeline: (modelId, ms) =>
       call('PUT', '/api/models/' + modelId + '/timeline', () => {
-        const u = allow('timeline:edit', 'Only team leads and R&D can edit development timelines');
+        const u = allow('timeline:edit', 'Only R&D heads and R&D can edit development timelines');
         if (!MODELS.find((m) => m.id === modelId)) throw new ApiError(404, 'No model ' + modelId);
         if (!Array.isArray(ms) || ms.length !== MILESTONES.length) throw new ApiError(400, 'A timeline has ' + MILESTONES.length + ' milestones');
         const clean: Milestone[] = ms.map((m, i) => {

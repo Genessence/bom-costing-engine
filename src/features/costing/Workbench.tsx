@@ -54,7 +54,7 @@ export function Workbench() {
     return (
       <>
         <div className="page-head"><div className="t"><div className="crumbs"><Link to="/costing">Costing</Link> / {x.id}</div><h1>{m.name}</h1></div></div>
-        <div className="lock-note"><div className="ic" aria-hidden="true">⏳</div><div><b>The spec isn't approved yet.</b><div className="small">Costing opens after the team lead approves the spec sheet. Current status: {STATUS[x.status].label}.</div></div></div>
+        <div className="lock-note"><div className="ic" aria-hidden="true">⏳</div><div><b>The spec isn't approved yet.</b><div className="small">Costing opens after the R&D head approves the spec sheet. Current status: {STATUS[x.status].label}.</div></div></div>
       </>
     );
   }
