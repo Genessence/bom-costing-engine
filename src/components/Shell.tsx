@@ -37,7 +37,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <div className="demo-band">Demo environment. Rates mirror AICM (06 Nov 2026); BOMs, prices and quotes are illustrative.</div>
       <header className="deck" id="deck">
         <div className="deck-top">
-          <div className="brand"><span className="mark" aria-hidden="true"></span><div><div className="brand-name">ChassisIQ</div><div className="brand-for">for Amber Enterprises</div></div></div>
+          <div className="brand"><span className="mark" aria-hidden="true"></span><div><div className="brand-name">BOM Costing</div><div className="brand-for">for Amber Enterprises</div></div></div>
           <button className="deck-search" onClick={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K">
             <span aria-hidden="true">⌕</span><span>Search requests, models, quotes</span><kbd>{isMac ? '⌘ K' : 'Ctrl K'}</kbd>
           </button>

@@ -1,4 +1,4 @@
-/* Domain types for ChassisIQ. The spec sheet, chassis master and model master follow Amber's
+/* Domain types for BOM Costing. The spec sheet, chassis master and model master follow Amber's
    "SAC INV Specs" and "Schedule" templates (docs/amber/Sample_spec_sheet.xlsx). */
 
 export type MatCode = 'CU' | 'AL' | 'PL' | 'RF' | 'CP' | 'ST';

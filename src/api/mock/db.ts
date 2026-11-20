@@ -9,7 +9,7 @@ import type {
 } from '../../domain/types';
 
 /** Bumped from v1: the spec template, chassis codes and costing model changed shape. */
-export const STORE_KEY = 'chassisiq-poc-v2';
+export const STORE_KEY = 'bom-costing-poc-v3';
 
 export interface DB {
   manual: RateSnapshot;

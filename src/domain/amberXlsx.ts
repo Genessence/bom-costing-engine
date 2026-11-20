@@ -1,4 +1,4 @@
-/* Amber "SAC INV Specs" layout ⇄ ChassisIQ spec. Pure functions over a sheet as rows of cells
+/* Amber "SAC INV Specs" layout ⇄ BOM Costing spec. Pure functions over a sheet as rows of cells
    (array of arrays, column A = index 0), so they can be tested without a browser. SheetJS does the
    file reading and writing in features/spec/xlsxIo.ts.
 

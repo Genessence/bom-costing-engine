@@ -31,5 +31,5 @@ export async function downloadAmberFile(spec: Spec, changes: ChangePoint[], part
   const X = await import('xlsx');
   const wb = rowsToBook(X, exportAmberSheet(spec, changes, parts, { customer }), SHEET);
   const safe = fileBase.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 60) || 'spec';
-  X.writeFile(wb, `${safe}${customer ? '_customer' : '_internal'}.xlsx`);
+  X.writeFile(wb, `BOM_Costing_${safe}${customer ? '_customer' : '_internal'}.xlsx`);
 }

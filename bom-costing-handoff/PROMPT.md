@@ -1,6 +1,6 @@
 Read HANDOFF.md first, then open reference-poc/ChassisIQ_POC.html and the files in reference-poc/src/ and screenshots/. That POC is the source of truth for behaviour, numbers and look.
 
-Task: port the ChassisIQ POC into this repo as a React 18 + Vite + TypeScript app, frontend only, using the folder structure in HANDOFF.md.
+Task: port the BOM Costing POC into this repo as a React 18 + Vite + TypeScript app, frontend only, using the folder structure in HANDOFF.md.
 
 Rules:
 - Re-platform, don't redesign. Port styles.css as the global stylesheet and keep every screen, label, flow and role rule from the POC.

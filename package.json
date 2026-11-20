@@ -1,5 +1,5 @@
 {
-  "name": "chassisiq",
+  "name": "bom-costing",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -12,6 +12,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "fflate": "0.8.2",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "react-router-dom": "6.28.0",

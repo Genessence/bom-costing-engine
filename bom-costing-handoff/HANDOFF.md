@@ -1,6 +1,6 @@
-# ChassisIQ: handoff spec for porting the POC into the codebase
+# BOM Costing: handoff spec for porting the POC into the codebase
 
-ChassisIQ is a cost and specification studio for Amber Enterprises' room-AC business. A brand (Daikin, Voltas, LG…) sends a spec request. Team leads allocate it to R&D, R&D fills the spec sheet, a lead approves it, and Costing prices it. The price is chassis base cost (common parts, ~80% of parts) plus brand-exclusive parts, re-priced from commodity rates (copper, aluminium, steel, resin, compressor, refrigerant, USD/INR). Every quote is saved as a version and can be traced years later. A trimmed customer sheet is emailed from the system.
+BOM Costing is a cost and specification studio for Amber Enterprises' room-AC business. A brand (Daikin, Voltas, LG…) sends a spec request. Team leads allocate it to R&D, R&D fills the spec sheet, a lead approves it, and Costing prices it. The price is chassis base cost (common parts, ~80% of parts) plus brand-exclusive parts, re-priced from commodity rates (copper, aluminium, steel, resin, compressor, refrigerant, USD/INR). Every quote is saved as a version and can be traced years later. A trimmed customer sheet is emailed from the system.
 
 The working POC is `reference-poc/ChassisIQ_POC.html` (open it in Chrome). Its source is in `reference-poc/src/`. Screens are in `screenshots/`. **The port must match the POC's behaviour and look; it is a re-platform, not a redesign.**
 

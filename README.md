@@ -1,7 +1,7 @@
-# ChassisIQ (React port of the POC)
+# BOM Costing (React port of the POC)
 
-Frontend-only React 18 + Vite + TypeScript port of `chassisiq-handoff/reference-poc/ChassisIQ_POC.html`.
-See `chassisiq-handoff/HANDOFF.md` for the spec.
+Frontend-only React 18 + Vite + TypeScript port of `bom-costing-handoff/reference-poc/ChassisIQ_POC.html`.
+See `bom-costing-handoff/HANDOFF.md` for the spec.
 
 ```bash
 pnpm install
@@ -12,7 +12,7 @@ VITE_API_MODE=http VITE_API_BASE_URL=http://localhost:4000 pnpm dev   # use the 
 ```
 
 - `src/domain/` — types, seed data, pure costing engine, permissions
-- `src/api/` — `ApiClient` contract, mock backend (localStorage key `chassisiq-poc-v2`), HTTP stub, request inspector
+- `src/api/` — `ApiClient` contract, mock backend (localStorage key `bom-costing-poc-v3`), HTTP stub, request inspector
 - `src/components/`, `src/features/` — shell and screens; charts are hand-rolled SVG
 - `src/lib/` — SheetJS file helpers (lazy-loaded) and picture resizing
 - `docs/amber/` — Amber's sample spec sheet the template, seed and import test are built from

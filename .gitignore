@@ -6,3 +6,5 @@ dist
 
 # Amber customer files: never commit (the repo is public)
 docs/amber/
+src/domain/amber/layout.json
+public/amber-spec/

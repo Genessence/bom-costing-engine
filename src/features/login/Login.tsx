@@ -25,7 +25,7 @@ export function Login() {
   return (
     <div className="login">
       <div className="login-art"><div className="fins"></div>
-        <div className="brand"><span className="mark" aria-hidden="true"></span><div><div className="brand-name">ChassisIQ</div><div className="brand-for">Cost &amp; specification studio, prepared for Amber Enterprises</div></div></div>
+        <div className="brand"><span className="mark" aria-hidden="true"></span><div><div className="brand-name">BOM Costing</div><div className="brand-for">Cost &amp; specification studio, prepared for Amber Enterprises</div></div></div>
         <div className="login-hero"><h1>Every quote, traceable to the gram.</h1>
           <p>From a brand's spec request to a priced, versioned customer sheet. Base model cost plus change points, new parts and features, re-priced live as copper, aluminium and the rupee move.</p></div>
         <div className="login-stack"><div><b>{MODELS.length}</b>models in the demo</div><div><b>{versions}</b>quote versions since 2025</div><div><b>{fmt.n(cu.cur)}</b>LME copper, USD/MT</div></div>
