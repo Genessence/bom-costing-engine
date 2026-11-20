@@ -5,6 +5,8 @@ import type {
   Priority, QuoteInput, RateMode, RateSnapshot, Request, Scenario, SimPct, Spec, TbdMeta, Version, VersionSource, PriceMode,
 } from '../domain/types';
 
+import type { Item, ItemHit } from '../domain/itemMaster';
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -56,6 +58,12 @@ export interface ApiClient {
   saveCostEntries(id: string, e: CostEntries): Promise<Request>;
   /** PUT /api/requests/:id/pictures/:slot (assigned R&D only; image as a data URL, or null to remove) */
   uploadPicture(id: string, slot: PicSlot, dataUrl: string | null): Promise<Request>;
+  /** GET /api/sap/items?q= — SAP item master search by description (no prices) */
+  searchItemMaster(description: string): Promise<ItemHit[]>;
+  /** GET /api/sap/items/:partCode — one SAP material (no prices); 404 when unknown */
+  getItem(partCode: string): Promise<Item>;
+  /** POST /api/requests/:rmId/parts/recheck — re-match the New Part List against SAP. Informational: never blocks anything. */
+  recheckParts(id: string): Promise<Request>;
   /** POST /api/requests/:id/submit */
   submitSpec(id: string): Promise<Request>;
   /** POST /api/requests/:id/approve | /return (lead only; return needs a note; approve needs a complete spec) */

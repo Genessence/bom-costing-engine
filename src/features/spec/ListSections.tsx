@@ -34,10 +34,10 @@ export function ChangeGrid({ rows, list, editable, costs, onChange }: { rows: Q[
   );
 }
 
-export function PartGrid({ rows, list, editable, costs, onChange }: { rows: Q['partRows']; list: NewPart[]; editable: boolean; costs: boolean; onChange(p: NewPart[]): void }) {
+export function PartGrid({ rows, list, editable, costs, onChange, onRecheck, checking }: { rows: Q['partRows']; list: NewPart[]; editable: boolean; costs: boolean; onChange(p: NewPart[]): void; onRecheck?(): void; checking?: boolean }) {
   const numOrNull = (v: string) => { const n = parseFloat(v.replace(/[^\d.]/g, '')); return Number.isFinite(n) && n >= 0 && n < 10000 ? n : null; };
   const cols: ListCol<NewPart>[] = [
-    { k: 'desc', label: 'Description', required: true, w: 220, get: (p) => p.desc, set: (p, v) => ({ ...p, desc: v, match: undefined }) },
+    { k: 'desc', label: 'Description', required: true, w: 220, get: (p) => p.desc, set: (p, v) => ({ ...p, desc: v, pc: p.match === 'matched' ? '' : p.pc, match: undefined }) },
     { k: 'pc', label: 'Part code', w: 130, get: (p) => p.pc, set: (p, v) => ({ ...p, pc: v, match: undefined }) },
     { k: 'make', label: 'Make', w: 120, get: (p) => p.make, set: (p, v) => ({ ...p, make: v }) },
     { k: 'qty', label: 'Qty', w: 56, num: true, get: (p) => String(p.qty), set: (p, v) => ({ ...p, qty: Math.min(999, Math.max(1, Number(v.replace(/\D/g, '')) || 1)) }) },
@@ -48,8 +48,16 @@ export function PartGrid({ rows, list, editable, costs, onChange }: { rows: Q['p
     { k: 'match', label: 'SAP match', w: 150, readOnly: true, render: (p) => p.match ? <span className={'match ' + p.match} title={p.matchName}>{MATCH_LABEL[p.match]}</span> : <span className="small muted">Not checked</span> },
     ...(costs ? [{ k: 'price', label: 'Cost', w: 110, num: true, readOnly: true, render: (p: NewPart) => { const r = rows.find((x) => x.id === p.id); return r ? <span className="num">{fmt.inr(r.cost)}{r.source === 'estimate' ? <span className="chip warn" style={{ marginLeft: 4 }}>Estimated</span> : r.source === 'missing' ? <span className="small warn-t"> no price</span> : null}</span> : null; } }] : []),
   ];
+  const unmatched = list.filter((p) => p.match === 'unmatched' || p.match === 'unknown-code').length;
   return (
-    <ListGrid id="npg" label="New Part List" cols={cols} rows={list} editable={editable} minRows={editable ? 0 : 1}
-      newRow={() => ({ id: 'NP-' + uid(), pc: '', desc: '', make: '', qty: 1 })} onChange={onChange} empty="No new parts." />
+    <>
+      <div className="row-x small" style={{ margin: '0 0 6px', flexWrap: 'wrap' }}>
+        <span className="muted">Description is required. Parts are matched against the SAP item master by description, or looked up by part code. {unmatched ? <b>{unmatched} not in SAP{costs ? ': costed from weight × material rate (Estimated)' : ''}.</b> : null} Matching never blocks saving, submitting, approving or costing.</span>
+        <span className="spacer"></span>
+        {onRecheck ? <button className="btn sm" onClick={onRecheck} disabled={checking}>{checking ? 'Checking SAP…' : 'Re-check SAP'}</button> : null}
+      </div>
+      <ListGrid id="npg" label="New Part List" cols={cols} rows={list} editable={editable} minRows={editable ? 0 : 1}
+        newRow={() => ({ id: 'NP-' + uid(), pc: '', desc: '', make: '', qty: 1 })} onChange={onChange} empty="No new parts." />
+    </>
   );
 }

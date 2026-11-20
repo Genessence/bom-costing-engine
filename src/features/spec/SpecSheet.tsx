@@ -69,6 +69,18 @@ function Sheet({ x }: { x: Request }) {
   const gridRef = useRef<ExcelGridHandle>(null);
   const [view, setView] = useUiState<'excel' | 'form'>('specView', () => 'excel');
   const layout = getLayout();
+  const [checking, setChecking] = useState(false);
+  const recheck = async (quiet = false) => {
+    setChecking(true);
+    try {
+      const r = await api.recheckParts(x.id);
+      patch({ requests: data.requests.map((q) => (q.id === r.id ? r : q)) });
+      if (!quiet) { const n = r.parts.filter((p) => p.match === 'matched' || p.match === 'code').length; toast(n + ' of ' + r.parts.length + ' new parts found in SAP'); }
+    } catch (e) { if (!quiet) toast((e as Error).message, true); }
+    setChecking(false);
+  };
+  // Re-check the saved New Part List against SAP whenever the spec opens (the item master may have new codes).
+  useEffect(() => { if (x.parts.length) void recheck(true); }, [x.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const spec: Spec = useMemo(() => {
     const s = { ...x.spec, ...draft, ...internal };
@@ -266,12 +278,12 @@ function Sheet({ x }: { x: Request }) {
               warn={Object.fromEntries(check.warnings.map((w) => [w.k, w.msg]))}
               onEdit={onCellEdit}
               changes={<ChangeGrid rows={live.changeRows} list={curChanges} editable={editable} costs={costs} onChange={setChanges} />}
-              newParts={<PartGrid rows={live.partRows} list={curParts} editable={editable} costs={costs} onChange={setParts} />} />
+              newParts={<PartGrid rows={live.partRows} list={curParts} editable={editable} costs={costs} onChange={setParts} onRecheck={parts ? undefined : () => void recheck()} checking={checking} />} />
           </>) : sections.map((sec) => {
             if (sec.kind === 'pictures') return <Pictures key={sec.id} x={x} editable={editable} onChange={onPicture} />;
             if (sec.kind === 'base') {
               return <BaseSection key={sec.id} sec={sec} spec={spec} editable={editable} costs={costs} draft={draft} edit={edit}
-                rows={live.changeRows} partRows={live.partRows} changes={curChanges} parts={curParts} setChanges={setChanges} setParts={setParts} />;
+                rows={live.changeRows} partRows={live.partRows} changes={curChanges} parts={curParts} setChanges={setChanges} setParts={setParts} onRecheck={parts ? undefined : () => void recheck()} checking={checking} />;
             }
             const rs = sec.rows.filter((r) => rowVisible(r, spec) || !!(spec[r.k] ?? '').trim());
             if (!rs.length) return null;
@@ -421,7 +433,7 @@ function TbdControls({ k, meta, editable, onTbd }: { k: string; meta?: TbdMeta; 
 function BaseSection(p: {
   sec: SpecSectionDef; spec: Spec; editable: boolean; costs: boolean; draft: Record<string, string>; edit(k: string, v: string): void;
   rows: ReturnType<typeof quote>['changeRows']; partRows: ReturnType<typeof quote>['partRows'];
-  changes: ChangePoint[]; parts: NewPart[]; setChanges(c: ChangePoint[]): void; setParts(p: NewPart[]): void;
+  changes: ChangePoint[]; parts: NewPart[]; setChanges(c: ChangePoint[]): void; setParts(p: NewPart[]): void; onRecheck?(): void; checking?: boolean;
 }) {
   const { spec, editable, costs } = p;
   const base = BASE_MODELS.find((b) => b.id === spec.baseModel);
@@ -448,7 +460,7 @@ function BaseSection(p: {
       <p className="small muted" style={{ margin: '4px 10px 0' }}>Rows marked "From the spec" are found by comparing the coil, pipe, chassis and part-code rows with the base model; the engine prices them. Other rows are priced by Costing. Paste rows copied from Excel (Field, From, To).</p>
 
       <div className="sub-h">New Part List</div>
-      <PartGrid rows={p.partRows} list={p.parts} editable={editable} costs={costs} onChange={p.setParts} />
+      <PartGrid rows={p.partRows} list={p.parts} editable={editable} costs={costs} onChange={p.setParts} onRecheck={p.onRecheck} checking={p.checking} />
       <p className="small muted" style={{ margin: '4px 10px 0' }}>Bought-out slots priced from the approved-parts master: {Object.values(PART_SLOT_NAME).join(', ')}.</p>
     </div>
   );

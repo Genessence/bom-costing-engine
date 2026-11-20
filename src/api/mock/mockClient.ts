@@ -9,6 +9,7 @@ import { isIsoDate } from '../../domain/timeline';
 import type { ChangePoint, FeatureKey, LppMap, Milestone, NewPart, Person, PicSlot, Request, Scenario, Version } from '../../domain/types';
 import { ApiError, type ApiClient, type SpecPatch } from '../client';
 import { tracked } from '../inspector';
+import { getItem, matchPart, searchItems } from '../../domain/itemMaster';
 import { freshDB, loadDB, requestDefaults, resetDB, saveDB, type DB } from './db';
 
 export interface MockOptions {
@@ -129,9 +130,10 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
       if (!Number.isFinite(qty) || qty <= 0 || qty > 999) throw new ApiError(400, 'New part ' + (i + 1) + ': quantity must be between 1 and 999');
       const id = isText(x.id) && x.id ? x.id : 'NP-' + Date.now().toString(36) + i;
       const old = prev.find((q) => q.id === id);
-      const pc = x.pc.trim();
+      const m = matchPart({ pc: x.pc.trim(), desc: x.desc.trim() }, (code) => own(SAP_LPP, code));
+      const pc = m.pc;
       return {
-        id, pc, desc: x.desc.trim(), make: x.make.trim(), qty, price: old && old.pc === pc ? old.price ?? null : null,
+        id, pc, match: m.match, matchName: m.matchName, checkedAt: nowStamp(), desc: x.desc.trim(), make: x.make.trim(), qty, price: old && old.pc === pc ? old.price ?? null : null,
         size: (x.size ?? '').trim(), blank: (x.blank ?? '').trim(), weight: x.weight ?? null, material: x.material ?? '',
       };
     });
@@ -281,6 +283,34 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         audit(u.id, (dataUrl ? 'Added ' : 'Removed ') + slot.toUpperCase() + ' picture', id);
         return out(r);
       }, 300),
+
+    searchItemMaster: (q) =>
+      call('GET', '/api/sap/items?q=' + encodeURIComponent(String(q).slice(0, 80)), () => {
+        me();
+        if (typeof q !== 'string' || q.length > 200) throw new ApiError(400, 'Search with a description up to 200 characters');
+        return searchItems(q, 8);
+      }, 250),
+
+    getItem: (pc) =>
+      call('GET', '/api/sap/items/' + encodeURIComponent(String(pc).slice(0, 40)), () => {
+        me();
+        const it = typeof pc === 'string' ? getItem(pc) : undefined;
+        if (!it) throw new ApiError(404, 'No SAP material ' + pc);
+        return it;
+      }, 200),
+
+    recheckParts: (id) =>
+      call('POST', '/api/requests/' + id + '/parts/recheck', () => {
+        me();
+        const r = req(id);
+        // Only the match columns change; descriptions, quantities and Costing's prices stay as they are.
+        r.parts.forEach((p) => {
+          const m = matchPart({ pc: p.match === 'matched' ? '' : p.pc, desc: p.desc }, (code) => own(SAP_LPP, code));
+          if (m.pc !== p.pc) p.price = null;
+          p.pc = m.pc; p.match = m.match; p.matchName = m.matchName; p.checkedAt = nowStamp();
+        });
+        return out(r);
+      }, 350),
 
     submitSpec: (id) =>
       call('POST', '/api/requests/' + id + '/submit', () => {

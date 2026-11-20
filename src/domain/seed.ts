@@ -7,6 +7,7 @@ import type {
   KRating, LppMap, MatCode, Model, ModuleId, NewPart, OduChassis, Overheads, Person, RateSnapshot, Role,
   RoleId, SeedRequest, SeedVersion, Spec, SpecSectionDef, Status, TbdMeta, Team, UnitType,
 } from './types';
+import { ITEM_LPP } from './itemMaster';
 
 export const COLORS: Record<MatCode, string> = {CU:'#B5622D', AL:'#2F7FC1', PL:'#C79A1E', RF:'#1E9C94', CP:'#8A57A8', ST:'#6E8A2A'};
 export const MAT_NAME: Record<MatCode, string> = {CU:'Copper', AL:'Aluminium', PL:'Plastic', RF:'Refrigerant', CP:'Compressor', ST:'Steel'};
@@ -215,6 +216,7 @@ export const MODELS: Model[] = [
   mk({id:'M-WP12', brand:'Whirlpool', series:'Inverter split', name:'Whirlpool 12K 5-star inverter split', code:'WP-12M-5S', k:'12K', star:5, iseer:5.1, type:S(0), capFL:3500, idu:'i3', odu:'A20', compressor:'KSN89D49UFZ31', base:'M-CBU12K3S-B', parts:brandParts('WP', ['FAS','RMT','CTN','NMP'])})
 ];
 MODELS.forEach((m) => m.parts.forEach((p) => { const k = p.pc.split('-')[1]; SAP_LPP[p.pc] = { lpp: NEW_PART_LPP[k], avg: Math.round(NEW_PART_LPP[k] * 0.96), on: '2026-10-12' }; }));
+Object.entries(ITEM_LPP).forEach(([pc, lpp]) => { SAP_LPP[pc] = { lpp, avg: Math.round(lpp * 0.97 * 100) / 100, on: '2026-10-20' }; });
 export const BASE_MODELS = MODELS.filter((m) => m.brand === 'Amber CBU' && m.scheduleRow);
 export const modelById = (id: string): Model | undefined => MODELS.find((m) => m.id === id);
 

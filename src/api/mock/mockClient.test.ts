@@ -153,6 +153,44 @@ describe('mock API', () => {
     expect((await api.decide('REQ-2611-021-M1', false, 'Recheck the blue fin')).status).toBe('RETURNED');
   });
 
+  it('new parts are matched against SAP, and an unmatched part never blocks submit, approve, costing or a version', async () => {
+    const api = mk();
+    await api.login('ritika');
+    const r = (await api.requests()).find((x) => x.id === 'REQ-2611-019-M1')!;
+    const parts = [
+      { id: 'n1', pc: '', desc: 'ODU motor mtg brkt', make: '', qty: 2 },
+      { id: 'n2', pc: '', desc: 'Decorative chrome strip for front panel', make: 'Local', qty: 1, weight: 0.12, material: 'Steel' as const },
+    ];
+    const s = await api.saveSpec(r.id, { parts, fields: { baseModel: 'M-CBU12K3S-A' } });
+    expect(s.parts.map((p) => [p.match, p.pc])).toEqual([['matched', 'ITM-200101'], ['unmatched', '']]);
+    expect(s.parts[0]).not.toHaveProperty('price');
+    expect((await api.submitSpec(r.id)).status).toBe('SUBMITTED');
+    await api.login('navdeep');
+    expect((await api.decide(r.id, true, '')).status).toBe('APPROVED');
+    await api.login('vivek');
+    const cur = (await api.startCosting(r.id, 'AICM'));
+    const snap = freshDB().manual;
+    const q = quote({ spec: cur.spec, changes: cur.changes, parts: cur.parts }, { snap, lpp: SAP_LPP, features: FEATURE_PRICES });
+    const est = q.partRows.find((p) => p.id === 'n2')!;
+    expect(est.source).toBe('estimate');
+    expect(est.cost).toBeGreaterThan(0);
+    expect(q.partRows.find((p) => p.id === 'n1')!.source).toBe('lpp');
+    const v = await api.saveVersion(r.id, { input: { spec: cur.spec, changes: cur.changes, parts: cur.parts }, snap, lpp: {}, features: FEATURE_PRICES, priceMode: 'lpp', total: q.total, material: q.material, source: 'AICM', basis: 'Q3-2026', note: '' });
+    expect(v.total).toBeCloseTo(q.total, 6);
+  });
+
+  it('item master search, lookup and re-check carry no prices for any role', async () => {
+    const api = mk();
+    await api.login('rahul');
+    const hits = await api.searchItemMaster('wifi module');
+    expect(hits[0].item.pc).toBe('ITM-600501');
+    expect(JSON.stringify(hits)).not.toMatch(/lpp|price|₹/i);
+    expect(JSON.stringify(await api.getItem('ITM-500411'))).not.toMatch(/lpp|price/i);
+    await expect(api.getItem('NOPE')).rejects.toMatchObject({ status: 404 });
+    const r = await api.recheckParts('REQ-2611-014-M1');
+    expect(r.parts.every((p) => p.match === 'code' && !('price' in p))).toBe(true);
+  });
+
   it('a lead cannot approve the seeded 22K 5S INV while required fields are blank or a TBD has no owner', async () => {
     const api = mk();
     await api.login('navdeep');
