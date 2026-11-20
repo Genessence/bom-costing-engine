@@ -6,6 +6,7 @@ import { specLabel, validateSpec } from '../../domain/engine';
 import { fmt } from '../../domain/format';
 import { canOpen, isHeadOf } from '../../domain/permissions';
 import { groupRequests, type RequestGroup } from '../../domain/requests';
+import { isChanged } from '../../domain/revisions';
 import { IDU_CHASSIS, MODELS, ODU_CHASSIS, TEAMS } from '../../domain/seed';
 import type { Request } from '../../domain/types';
 import { useSession, useUser } from '../../state/session';
@@ -48,7 +49,7 @@ function Group({ g, pick }: { g: RequestGroup; pick?: string }) {
       <div className="page-head">
         <div className="t"><div className="crumbs"><Link to="/requests">Requests</Link> / {g.id}</div>
           <h1>{multi ? model(first.model).brand + ', ' + g.models.length + ' models' : model(first.model).name}</h1><p>{first.note}</p></div>
-        <div className="row-x">{multi ? <span className={'chip ' + (g.approved === g.total ? 'mint' : 'warn')}>{g.rollup}</span> : <StatusPill s={first.status} />}<span className="chip">{first.priority} priority</span></div>
+        <div className="row-x">{multi ? <span className={'chip ' + (g.approved === g.total ? 'mint' : 'warn')}>{g.rollup}</span> : <StatusPill s={first.status} />}<span className="chip">{first.priority} priority</span>{g.models.some(isChanged) ? <span className="chip up">Changed</span> : null}</div>
       </div>
       {multi ? (
         <div className="rm-tabs" role="tablist" aria-label="Models on this request">
@@ -57,6 +58,7 @@ function Group({ g, pick }: { g: RequestGroup; pick?: string }) {
               className={'rm-tab ' + (on ? 'on' : '')} onClick={() => choose(r.id)} onKeyDown={(e) => onKey(e, i)}>
               <span className="rm-n num">M{r.n}</span><span className="rm-t"><b>{m.code}</b><span className="small muted">{m.k} {m.star}★</span></span>
               <StatusPill s={r.status} />
+              {isChanged(r) ? <><span className="rm-dot" aria-hidden="true"></span><span className="sr-only">, changed in Rev {r.revisions[r.revisions.length - 1].n}</span></> : null}
             </button>); })}
         </div>
       ) : null}

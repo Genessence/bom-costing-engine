@@ -236,11 +236,11 @@ export const PEOPLE: Record<string, Person> = {
   admin:{id:'admin', name:'IT Admin', role:'admin', title:'System administrator', tone:'#465650'}
 };
 export const ROLES: Record<RoleId, Role> = {
-  kam:{label:'Key Account', can:'Logs customer requests, sees customer-facing sheets only', modules:['home','requests','models','library']},
-  lead:{label:'R&D Head', can:'Allocates each model to an engineer in the team, approves or returns specs', modules:['home','requests','spec','models','library']},
-  rnd:{label:'R&D Engineer', can:'Fills the model spec sheet; no access to costing', modules:['home','requests','spec','models','library']},
-  costing:{label:'Costing', can:'Full costing, commodities, simulation, quotes and sending', modules:['home','requests','spec','models','costing','commodities','simulation','bom','history','library']},
-  admin:{label:'Admin', can:'Users, roles, permissions and audit trail', modules:['home','requests','models','library','admin']}
+  kam:{label:'Key Account', can:'Logs customer requests, watches specs live, sees customer-facing sheets only', modules:['home','requests','spec','models','brands','library','outbox']},
+  lead:{label:'R&D Head', can:'Allocates each model to an engineer in the team, approves or returns specs', modules:['home','requests','spec','models','brands','library','outbox']},
+  rnd:{label:'R&D Engineer', can:'Fills the model spec sheet; no access to costing', modules:['home','requests','spec','models','library','outbox']},
+  costing:{label:'Costing', can:'Full costing, commodities, simulation, quotes and sending', modules:['home','requests','spec','models','costing','commodities','simulation','bom','history','brands','library','outbox']},
+  admin:{label:'Admin', can:'Users, roles, permissions and audit trail', modules:['home','requests','models','library','outbox','admin']}
 };
 export const LOGIN_CARDS: string[] = ['rahul','navdeep','mahendra','deepa','ritika','vivek','admin'];
 /** Three R&D teams. The KAM routes a request to a head; the head allocates each model to one of the team's engineers. */
@@ -251,6 +251,8 @@ export const TEAMS: Team[] = [
 ];
 export const teamOf = (personId: string | null | undefined): Team | undefined => TEAMS.find((t) => t.head === personId || t.members.includes(personId ?? ''));
 export const HEADS = TEAMS.map((t) => t.head);
+export const emailOf = (id: string) => id + '@ambergroupindia.example';
+export const COSTING_TEAM = ['vivek', 'pooja'];
 
 /* ----- Spec template: Amber's "SAC INV Specs" layout, in sheet order ----- */
 const yn = ['Yes','No'], yno = ['Yes','No','Optional'];
@@ -461,7 +463,7 @@ export const SCHEDULE_DATES: Record<string, string[]> = {
 export const MODULES: { id: ModuleId; label: string }[] = [
   { id: 'home', label: 'Command centre' }, { id: 'requests', label: 'Requests' }, { id: 'spec', label: 'Spec sheets' }, { id: 'models', label: 'Model master' },
   { id: 'costing', label: 'Costing' }, { id: 'commodities', label: 'Commodities' }, { id: 'simulation', label: 'Simulation' }, { id: 'bom', label: 'SAP BOM' },
-  { id: 'history', label: 'Quote history' }, { id: 'library', label: 'Library' }, { id: 'admin', label: 'Admin' },
+  { id: 'history', label: 'Quote history' }, { id: 'brands', label: 'Brands' }, { id: 'library', label: 'Library' }, { id: 'outbox', label: 'Outbox' }, { id: 'admin', label: 'Admin' },
 ];
 export const ZONE_NAME: Record<string, string> = { coil: 'Heat exchanger coil', fan: 'Fan & motor', body: 'Body mouldings', louver: 'Louvers & swing', plate: 'Mounting plate', pcb: 'Electronics', cabinet: 'Cabinet', base: 'Base & mounts', comp: 'Compressor', pipe: 'Piping & refrigerant' };
 export const SIM_KEYS: [CommodityCode, string][] = [['CU', 'Copper'], ['AL', 'Aluminium'], ['FX', 'INR per USD'], ['ST', 'Steel'], ['PL', 'Resin'], ['CP', 'Compressor CIF'], ['RF', 'Refrigerant']];

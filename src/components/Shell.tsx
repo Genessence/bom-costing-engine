@@ -4,6 +4,7 @@ import { canOpen, queueFor } from '../domain/permissions';
 import { MODULES } from '../domain/seed';
 import { useSession, useUser } from '../state/session';
 import { ApiInspector } from './ApiInspector';
+import { Bell } from './Bell';
 import { CommandPalette } from './CommandPalette';
 import { RoleSwitch } from './RoleSwitch';
 import { SourceSwitch } from './SourceSwitch';
@@ -42,6 +43,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <span aria-hidden="true">⌕</span><span>Search requests, models, quotes</span><kbd>{isMac ? '⌘ K' : 'Ctrl K'}</kbd>
           </button>
           <SourceSwitch />
+          <Bell />
           <RoleSwitch />
         </div>
         <Ticker />

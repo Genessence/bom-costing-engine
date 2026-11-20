@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../../api';
 import { busyLabel, Loaded, person, StatusPill } from '../../components/ui';
 import { diffSpecs, fromCell } from '../../domain/amberXlsx';
@@ -7,6 +7,9 @@ import { getLayout } from '../../domain/amber/layout';
 import { ExcelGrid, type ExcelGridHandle } from '../../components/sheet/ExcelGrid';
 import { useUiState } from '../../state/uiMemory';
 import { ChangeGrid, PartGrid } from './ListSections';
+import { RemarksPanel, RevisionsPanel } from './SpecSide';
+import { isChanged, liveChanges } from '../../domain/revisions';
+import type { CellMark } from '../../components/sheet/ExcelGrid';
 import {
   ALL_ROWS, computedValue, INTERNAL_KEYS, internalSummary, isTbd, partFill, quote, rowDef, rowVisible, specLabel, validateSpec, type SpecRowDef,
 } from '../../domain/engine';
@@ -52,6 +55,8 @@ function jumpTo(k: string, id = 'spec-' + k): boolean {
 function Sheet({ x }: { x: Request }) {
   const u = useUser();
   const { data, ctx, refresh, patch } = useSession();
+  const dataRef = useRef(data.requests);
+  dataRef.current = data.requests;
   const toast = useToast();
   const nav = useNavigate();
   const m = model(x.model), role = u.role;
@@ -79,6 +84,28 @@ function Sheet({ x }: { x: Request }) {
     } catch (e) { if (!quiet) toast((e as Error).message, true); }
     setChecking(false);
   };
+  const [sp] = useSearchParams();
+  const [selKey, setSelKey] = useState<string | null>(null);
+  const changedBadge = isChanged(x);
+  // Opening the spec clears this user's "Changed" badge; a bell link (?cell=) lands on the exact cell.
+  useEffect(() => {
+    api.markSeen(x.id).then((r) => patch({ requests: dataRef.current.map((q) => (q.id === r.id ? { ...q, seenRev: r.seenRev } : q)) }), () => undefined);
+    const cell = sp.get('cell');
+    if (cell) setTimeout(() => { jump(cell); setSelKey(cell); }, 120);
+  }, [x.id, sp.get('cell')]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Watchers (KAM, head, Costing) see the engineer's saved edits arrive without reloading.
+  useEffect(() => {
+    if (editable) return;
+    const t = setInterval(() => { void refresh('requests'); }, 6000);
+    return () => clearInterval(t);
+  }, [editable, refresh]);
+  const marks = useMemo(() => {
+    const out: Record<string, CellMark> = {};
+    if (!editable) Object.entries(liveChanges(x)).forEach(([k, m]) => { out[k] = { from: m.from, to: m.to, who: person(m.who).name, t: m.t }; });
+    x.remarks.forEach((m) => { if (m.key) out[m.key] = { ...out[m.key], remarks: (out[m.key]?.remarks ?? 0) + 1 }; });
+    return out;
+  }, [x, editable]);
+  const nLive = editable ? 0 : Object.keys(liveChanges(x)).length;
   // Re-check the saved New Part List against SAP whenever the spec opens (the item master may have new codes).
   useEffect(() => { if (x.parts.length) void recheck(true); }, [x.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -225,7 +252,7 @@ function Sheet({ x }: { x: Request }) {
   return (
     <>
       <div className="page-head">
-        <div className="t"><div className="crumbs"><Link to="/requests" onClick={(e) => { if (dirty) { e.preventDefault(); leave('/requests'); } }}>Requests</Link> / <Link to={'/requests/' + x.id} onClick={(e) => { if (dirty) { e.preventDefault(); leave('/requests/' + x.id); } }}>{x.id}</Link> / Spec sheet</div><h1>Spec sheet: {spec.model || m.code}</h1>
+        <div className="t"><div className="crumbs"><Link to="/requests" onClick={(e) => { if (dirty) { e.preventDefault(); leave('/requests'); } }}>Requests</Link> / <Link to={'/requests/' + x.id} onClick={(e) => { if (dirty) { e.preventDefault(); leave('/requests/' + x.id); } }}>{x.id}</Link> / Spec sheet</div><h1>Spec sheet: {spec.model || m.code} {changedBadge ? <span className="chip up" style={{ verticalAlign: 'middle' }}>Changed in Rev {x.revisions[x.revisions.length - 1].n}</span> : null}</h1>
           <p>{m.name}. Amber's SAC INV layout. The internal costing section, base model and change points never go to the customer.</p></div>
         <div className="row-x"><StatusPill s={x.status} />
           {editable ? <>
@@ -276,7 +303,7 @@ function Sheet({ x }: { x: Request }) {
               label={'Spec sheet ' + (spec.model || m.code)}
               changed={new Set([...Object.keys(draft), ...Object.keys(internal), ...(draft.evOd != null ? ['evWall'] : []), ...(draft.cdOd != null ? ['cdWall'] : [])])}
               warn={Object.fromEntries(check.warnings.map((w) => [w.k, w.msg]))}
-              onEdit={onCellEdit}
+              onEdit={onCellEdit} marks={marks} onSelect={(ks) => setSelKey(ks.find((k) => k !== 'evWall' && k !== 'cdWall') ?? null)}
               changes={<ChangeGrid rows={live.changeRows} list={curChanges} editable={editable} costs={costs} onChange={setChanges} />}
               newParts={<PartGrid rows={live.partRows} list={curParts} editable={editable} costs={costs} onChange={setParts} onRecheck={parts ? undefined : () => void recheck()} checking={checking} />} />
           </>) : sections.map((sec) => {
@@ -344,6 +371,10 @@ function Sheet({ x }: { x: Request }) {
               </div>
             ) : <p className="small sub">No rule warnings.</p>}
           </div></div>
+          {nLive ? <div className="note" role="status"><b>{nLive} field{nLive > 1 ? 's' : ''} changed since {x.revisions.length ? 'Rev ' + x.revisions[x.revisions.length - 1].n : 'the request was logged'}.</b> Highlighted in yellow; hover a cell for from → to, who and when. Updates live.</div> : null}
+          <RemarksPanel x={x} selKey={selKey} canPost={role !== 'admin'} costing={costs} onJump={(k) => jump(k)}
+            onPosted={(r) => patch({ requests: data.requests.map((q) => (q.id === r.id ? r : q)) })} />
+          <RevisionsPanel x={x} />
           {costs ? (
             <div className="panel"><div className="panel-h"><h3>Quote at current rates</h3><Link className="small" to={'/costing/' + x.id}>Workbench</Link></div><div className="panel-b">
               <div className="kpi" style={{ padding: 0 }}><div className="v num">{fmt.inr(live.total)}</div><div className="f">per set · base {fmt.inr(live.baseCost)} · changes {fmt.inr(live.changeTotal)} · parts {fmt.inr(live.partsTotal)} · features {fmt.inr(live.featureTotal)}</div></div>

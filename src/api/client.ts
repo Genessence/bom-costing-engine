@@ -2,7 +2,7 @@
    Identity comes from the token returned by login(), never from arguments, so the HTTP client can drop in. */
 import type {
   ApprovedPart, AuditEvent, ChangePoint, Chassis, FeaturePrices, LppMap, Milestone, Model, NewPart, Person, PicSlot,
-  Priority, QuoteInput, RateMode, RateSnapshot, Request, Scenario, SimPct, Spec, TbdMeta, Version, VersionSource, PriceMode,
+  Notification, OutboxMail, Priority, QuoteInput, RateMode, RateSnapshot, Request, Scenario, SimPct, Spec, TbdMeta, Version, VersionSource, PriceMode,
 } from '../domain/types';
 
 import type { Item, ItemHit } from '../domain/itemMaster';
@@ -102,8 +102,18 @@ export interface ApiClient {
   scenarios(): Promise<Scenario[]>;
   /** POST /api/simulations */
   saveScenario(sc: NewScenarioInput): Promise<Scenario>;
-  /** POST /api/mail/send */
-  sendMail(versionId: string, to: string): Promise<Version>;
+  /** POST /api/mail/send — To and CC lists (validated); subject and body come from the quotation template; logged to the Outbox */
+  sendMail(versionId: string, input: { to: string[]; cc: string[] }): Promise<Version>;
+  /** POST /api/requests/:rmId/remarks — notifies everyone on the request; Costing's money remarks stay Costing-only */
+  addRemark(id: string, input: { text: string; key?: string; priv?: boolean }): Promise<Request>;
+  /** GET /api/notifications — the signed-in user's bell */
+  notifications(): Promise<Notification[]>;
+  /** POST /api/notifications/read */
+  markRead(ids: string[] | 'all'): Promise<Notification[]>;
+  /** POST /api/requests/:rmId/seen — clears the "Changed" badge for this user */
+  markSeen(id: string): Promise<Request>;
+  /** GET /api/outbox — every mock email; quotation bodies only for Costing */
+  outbox(): Promise<OutboxMail[]>;
   /** GET /api/audit */
   audit(): Promise<AuditEvent[]>;
   /** POST /api/admin/reset-demo — demo-only: restore the seed data */

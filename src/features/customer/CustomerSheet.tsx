@@ -1,4 +1,6 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
+import { EmailChips, EMAIL_RE } from '../../components/EmailChips';
+import { quoteTemplate } from '../../domain/mail';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../../api';
 import { busyLabel } from '../../components/ui';
@@ -13,7 +15,6 @@ import { useSession, useUser } from '../../state/session';
 import { useToast } from '../../state/toasts';
 import { useUiState } from '../../state/uiMemory';
 
-const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const model = (id: string) => MODELS.find((m) => m.id === id)!;
 
 export function CustomerSheet() {
@@ -29,9 +30,10 @@ function Sheet({ v }: { v: Version }) {
   const { refresh } = useSession();
   const toast = useToast();
   const [view, setView] = useUiState<'customer' | 'internal'>('custView', () => 'customer');
-  const [to, setTo] = useState(v.sentTo);
+  const [to, setTo] = useState<string[]>(v.sentTo ? v.sentTo.split(/,\s*/) : []);
+  const [cc, setCc] = useState<string[]>([]);
+  const [toErr, setToErr] = useState<string | undefined>();
   const [sending, setSending] = useState(false);
-  const toRef = useRef<HTMLInputElement>(null);
   // The sheet is the spec frozen into the version, so it matches the price even if the spec changes later.
   const m = model(v.model), spec = v.input.spec;
   const custRows = customerRows(spec), all = internalRows(spec);
@@ -46,14 +48,16 @@ function Sheet({ v }: { v: Version }) {
     setExporting(false);
   };
 
+  const tpl = quoteTemplate(m.brand, m.name, m.code, v.v, v.quarter, v.total, v.basis, u.name);
+  const attachName = 'BOM_Costing_' + m.code.replace(/[^A-Za-z0-9._-]+/g, '_') + '_v' + v.v + '_customer.xlsx';
   const send = async () => {
-    const addr = to.trim();
-    if (!EMAIL.test(addr)) { toast('Enter a valid customer email address', true); toRef.current?.focus(); return; }
+    if (!to.length) { setToErr('Add at least one customer address'); document.getElementById('mailTo')?.focus(); return; }
+    if ([...to, ...cc].some((a) => !EMAIL_RE.test(a))) { document.getElementById(to.some((a) => !EMAIL_RE.test(a)) ? 'mailTo' : 'mailCc')?.focus(); return; }
     setSending(true);
     try {
-      await api.sendMail(v.id, addr);
+      await api.sendMail(v.id, { to, cc });
       await refresh('versions', 'requests', 'audit');
-      toast('Quotation sent to ' + addr + ' and logged');
+      toast('Quotation sent to ' + to.length + ' recipient' + (to.length > 1 ? 's' : '') + (cc.length ? ' (+' + cc.length + ' cc)' : '') + '. Logged in the Outbox.');
     } catch (e) { toast((e as Error).message, true); setSending(false); }
   };
 
@@ -84,22 +88,17 @@ function Sheet({ v }: { v: Version }) {
         <div className="grid" style={{ alignContent: 'start' }}>
           {canOpen(u.role, 'costing') ? (
             <div className="mail">
-              <div className="mh"><span>From</span><b>costing@ambergroupindia.com</b><label htmlFor="mailTo" style={{ color: 'var(--ink-3)' }}>To</label>
-                <input className="inp" id="mailTo" ref={toRef} value={to} onChange={(e) => setTo(e.target.value)} type="email" />
-                <span>Subject</span><b>{m.brand} {m.code}: quotation v{v.v} for {v.quarter}</b></div>
-              <div className="mb">{`Dear ${m.brand} sourcing team,
-
-Please find attached our quotation for ${m.name} (${m.code}), valid for ${v.quarter}.
-
-Price per set (IDU + ODU): ${fmt.inr(v.total)}, ex-works, linked to the ${v.basis === 'Manual' ? 'agreed' : "previous quarter's average"} copper, aluminium and USD/INR rates.
-
-Regards,
-${u.name}
-Costing, Amber Enterprises`}</div>
-              <span className="attach">📄 {m.code}_Quotation_v{v.v}.pdf <span className="muted">{custRows.length} rows, generated</span></span>
+              <div className="mh"><span>From</span><b>costing@ambergroupindia.com</b></div>
+              <div style={{ padding: '0 16px' }}>
+                <EmailChips id="mailTo" label="To" value={to} onChange={(l) => { setTo(l); setToErr(undefined); }} error={toErr} />
+                <EmailChips id="mailCc" label="CC" value={cc} onChange={setCc} />
+                <div className="small" style={{ margin: '8px 0 4px' }}><span className="muted">Subject </span><b>{tpl.subject}</b></div>
+              </div>
+              <div className="mb">{tpl.body}</div>
+              <span className="attach">📎 {attachName} <span className="muted">customer sheet in Amber's layout, {custRows.length} rows, internal rows removed</span></span>
               <div style={{ padding: '0 16px 16px' }} className="row-x">
                 {v.status === 'SENT'
-                  ? <><span className="chip dark"><span className="d"></span>Sent to {v.sentTo}</span><span className="spacer"></span><button className="btn" onClick={send} disabled={sending}>{busyLabel(sending, 'Send again', 'Sending')}</button></>
+                  ? <><span className="chip dark"><span className="d"></span>Sent to {v.sentTo}</span><Link className="small" to="/outbox">Outbox</Link><span className="spacer"></span><button className="btn" onClick={send} disabled={sending}>{busyLabel(sending, 'Send again', 'Sending')}</button></>
                   : <><span className="small muted">Sent from the system and logged against {v.req}.</span><span className="spacer"></span><button className="btn primary" onClick={send} disabled={sending}>{busyLabel(sending, 'Send to customer', 'Sending')}</button></>}
               </div>
             </div>

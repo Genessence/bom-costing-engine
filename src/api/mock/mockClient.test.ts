@@ -121,8 +121,16 @@ describe('mock API', () => {
     expect(v.total).toBeCloseTo(want.total, 6);
     // A frozen version reproduces its own total from what it stored.
     expect(quote(v.input, { snap: v.snap, lpp: v.lpp, features: v.features }, { priceMode: v.priceMode }).total).toBeCloseTo(v.total, 6);
-    await expect(api.sendMail(v.id, 'not-an-email')).rejects.toMatchObject({ status: 400 });
-    expect((await api.sendMail(v.id, 'buyer@voltas.example')).status).toBe('SENT');
+    await expect(api.sendMail(v.id, { to: ['not-an-email'], cc: [] })).rejects.toMatchObject({ status: 400 });
+    await expect(api.sendMail(v.id, { to: [], cc: ['a@b.co'] })).rejects.toMatchObject({ status: 400 });
+    expect((await api.sendMail(v.id, { to: ['buyer@voltas.example', 'Head@Voltas.example'], cc: ['kam@amber.example'] })).status).toBe('SENT');
+    const sent = (await api.outbox())[0];
+    expect(sent).toMatchObject({ kind: 'quote', to: ['buyer@voltas.example', 'head@voltas.example'], cc: ['kam@amber.example'] });
+    expect(sent.subject).toMatch(/quotation v4/);
+    expect(sent.attachment?.name).toMatch(/_customer\.xlsx$/);
+    await api.login('rahul');
+    const seenByKam = (await api.outbox())[0];
+    expect(seenByKam.body).not.toMatch(/₹/);
     expect((await api.requests()).find((x) => x.id === r.id)?.status).toBe('SENT');
   });
 
@@ -189,6 +197,60 @@ describe('mock API', () => {
     await expect(api.getItem('NOPE')).rejects.toMatchObject({ status: 404 });
     const r = await api.recheckParts('REQ-2611-014-M1');
     expect(r.parts.every((p) => p.match === 'code' && !('price' in p))).toBe(true);
+  });
+
+  it('each submit makes a revision, emails the KAM and notifies the head and Costing with change points only', async () => {
+    const api = mk();
+    await api.login('ritika');
+    const id = 'REQ-2611-019-M1';
+    await api.saveSpec(id, { fields: { iseer: '4.4', baseModel: 'M-CBU12K3S-A' } });
+    const r1 = await api.submitSpec(id);
+    expect(r1.revisions.map((r) => r.n)).toEqual([1]);
+    await api.login('navdeep');
+    await api.decide(id, false, 'Check noise');
+    await api.login('ritika');
+    await api.saveSpec(id, { fields: { noise: '39' } });
+    const r2 = await api.submitSpec(id);
+    expect(r2.revisions.map((r) => r.n)).toEqual([1, 2]);
+    await api.login('rahul');
+    const mail = (await api.outbox())[0];
+    expect(mail).toMatchObject({ kind: 'submit', to: ['rahul@ambergroupindia.example'], cc: ['navdeep@ambergroupindia.example'] });
+    expect(mail.subject).toMatch(/Rev 2 submitted/);
+    expect(mail.body).toMatch(/Indoor Noise: .* → 39/);
+    expect(mail.body).not.toMatch(/₹|price|cost effect/i);
+    for (const who of ['navdeep', 'vivek']) {
+      await api.login(who);
+      const n = (await api.notifications()).find((x) => x.kind === 'submit' && x.rm === id)!;
+      expect(n.title).toMatch(/Rev 2/);
+      expect(n.body).toMatch(/Indoor Noise/);
+      expect(n.body).not.toMatch(/₹/);
+    }
+    await api.login('rahul');
+    const seen = await api.markSeen(id);
+    expect(seen.seenRev).toBe(2);
+  });
+
+  it('remarks notify everyone else on the request, pinned to a cell; Costing money remarks stay with Costing', async () => {
+    const api = mk();
+    await api.login('rahul');
+    const id = 'REQ-2611-019-M1';
+    await expect(api.addRemark(id, { text: 'x', key: 'iEva' })).rejects.toMatchObject({ status: 403 });
+    const r = await api.addRemark(id, { text: 'Customer wants 39 dB', key: 'noise' });
+    expect(r.remarks.at(-1)).toMatchObject({ who: 'rahul', key: 'noise' });
+    await api.login('ritika');
+    const n = (await api.notifications()).find((x) => x.kind === 'remark')!;
+    expect(n).toMatchObject({ rm: id, key: 'noise' });
+    await api.markRead([n.id]);
+    expect((await api.notifications()).find((x) => x.id === n.id)!.read).toBe(true);
+    await api.login('vivek');
+    const c = await api.addRemark(id, { text: 'Panel adds ₹180 per set' });
+    expect(c.remarks.at(-1)!.priv).toBe(true);
+    for (const who of ['rahul', 'ritika', 'navdeep']) {
+      await api.login(who);
+      const rq = (await api.requests()).find((x) => x.id === id)!;
+      expect(rq.remarks.some((m) => /₹/.test(m.text))).toBe(false);
+      expect((await api.notifications()).some((x) => /₹/.test(x.body))).toBe(false);
+    }
   });
 
   it('a lead cannot approve the seeded 22K 5S INV while required fields are blank or a TBD has no owner', async () => {

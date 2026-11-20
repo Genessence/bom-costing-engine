@@ -10,7 +10,7 @@ export type PriceMode = 'lpp' | 'avg';
 export type RoleId = 'kam' | 'lead' | 'rnd' | 'costing' | 'admin';
 export type ModuleId =
   | 'home' | 'requests' | 'spec' | 'models' | 'costing' | 'commodities' | 'simulation'
-  | 'bom' | 'history' | 'library' | 'admin';
+  | 'bom' | 'history' | 'library' | 'admin' | 'brands' | 'outbox';
 
 export type CommodityStructure = 'lme' | 'fx' | 'domestic' | 'polymer' | 'import' | 'flat';
 
@@ -184,8 +184,21 @@ export type Priority = 'High' | 'Medium' | 'Low';
 
 export interface HistEntry { t: string; who: string; a: string; n: string }
 export interface SpecLogEntry { t: string; who: string; k: string; from: string | number; to: string | number }
+/** A submitted spec, frozen. Customer-facing rows plus the base model, change points and new parts; never internal rows or prices. */
+export interface Revision { n: number; t: string; by: string; spec: Spec; changes: ChangePoint[]; parts: NewPart[]; note?: string }
+/** A remark on a model, optionally pinned to a spec cell. `priv` remarks (Costing only) never reach other roles. */
+export interface Remark { id: string; t: string; who: string; text: string; key?: string; priv?: boolean }
+export interface Notification { id: string; to: string; t: string; title: string; body: string; rm: string; key?: string; read: boolean; kind: 'submit' | 'remark' | 'allocate' | 'decide' | 'quote' | 'spike' }
+export interface OutboxMail {
+  id: string; t: string; from: string; to: string[]; cc: string[]; subject: string; body: string;
+  attachment?: { name: string; rows: number }; rm?: string; kind: 'submit' | 'quote' | 'remark';
+  /** Quotation emails carry prices: other roles see only that one was sent. */
+  costing?: boolean;
+}
 
 export interface SeedRequest {
+  /** Who logged it (the KAM who gets the submit emails). */
+  kam?: string;
   /** Request-model id: `${group}-M${n}`. Each model on a customer request has its own spec, status and costing. */
   id: string;
   /** The customer request this model belongs to (REQ-2611-024). */
@@ -214,6 +227,10 @@ export interface Request extends SeedRequest {
   specLog: SpecLogEntry[];
   hist: HistEntry[];
   versions: string[];
+  revisions: Revision[];
+  remarks: Remark[];
+  /** Per viewer (filled by the API): the latest revision this user has opened. Drives the "Changed" badge. */
+  seenRev?: number;
 }
 
 /* ----- development timeline (Schedule tab) ----- */

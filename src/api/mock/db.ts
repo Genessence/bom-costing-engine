@@ -5,11 +5,13 @@ import {
 } from '../../domain/seed';
 import { addDays, planFrom, scheduleTimeline } from '../../domain/timeline';
 import type {
-  AuditEvent, FeaturePrices, MailRecord, Milestone, Model, QuoteInput, RateSnapshot, Request, Scenario, Version,
+  AuditEvent, FeaturePrices, MailRecord, Milestone, Model, Notification, OutboxMail, QuoteInput, RateSnapshot, Request, Scenario, Version,
 } from '../../domain/types';
+import { snapshot } from '../../domain/revisions';
+import { emailOf } from '../../domain/seed';
 
 /** v4: requests hold several request-models (REQ-…-M1), routed to an R&D head's team. */
-export const STORE_KEY = 'bom-costing-poc-v4';
+export const STORE_KEY = 'bom-costing-poc-v5';
 
 export interface DB {
   manual: RateSnapshot;
@@ -22,6 +24,10 @@ export interface DB {
   lastSync: string;
   featurePrices: FeaturePrices;
   timelines: Record<string, Milestone[]>;
+  notifications: Notification[];
+  outbox: OutboxMail[];
+  /** userId → rmId → latest revision number the user opened. */
+  seen: Record<string, Record<string, number>>;
 }
 
 export { addDays };
@@ -58,8 +64,23 @@ export function freshDB(): DB {
     if (st >= 3 && r.lead) hist.push({ t: addDays(r.received, 5) + ' 11:20', who: r.lead, a: 'Approved spec', n: 'Locked for costing' });
     if (st >= 4) hist.push({ t: addDays(r.received, 6) + ' 09:30', who: 'vivek', a: 'Started costing', n: 'Source: AICM' });
     if (st >= 6) hist.push({ t: addDays(r.received, 14) + ' 18:10', who: 'vivek', a: 'Sent customer sheet', n: 'v3 to sourcing@daikin (demo)' });
-    return { ...r, ...requestDefaults(m), specLog: [], hist, versions: [] };
+    const rq: Request = { ...r, kam: r.kam ?? 'rahul', ...requestDefaults(m), specLog: [], hist, versions: [], revisions: [], remarks: [] };
+    if (st >= 2 && r.assignee) rq.revisions.push(snapshot(rq, 1, r.assignee, addDays(r.received, 4) + ' 17:05', 'First submission'));
+    return rq;
   });
+  /* The Voltas 18K 5S was resubmitted after the head's comments: Rev 1 → Rev 2 with real differences, and a pinned remark. */
+  const vl = requests.find((r) => r.id === 'REQ-2611-025-M2');
+  if (vl && vl.assignee) {
+    const t1 = '2026-11-09 16:40', t2 = '2026-11-10 12:15';
+    const r1 = snapshot({ ...vl, spec: { ...vl.spec, iseer: '5.1', cdFpi: '18', noise: '42' } }, 1, vl.assignee, t1, 'First submission');
+    vl.revisions = [r1];
+    vl.hist.splice(2, 0, { t: '2026-11-10 10:05', who: 'mahendra', a: 'Returned spec to R&D', n: 'ISEER below 5.2 for a 5-star; recheck the condenser FPI' });
+    [['iseer', '5.1', vl.spec.iseer ?? ''], ['cdFpi', '18', vl.spec.cdFpi ?? ''], ['noise', '42', vl.spec.noise ?? '']].forEach(([k, from, to], i) => {
+      vl.specLog.push({ t: '2026-11-10 11:' + (40 + i * 5), who: vl.assignee!, k, from, to });
+    });
+    vl.revisions.push(snapshot(vl, 2, vl.assignee, t2, 'Resubmitted after review'));
+    vl.remarks.push({ id: 'RM-1', t: '2026-11-10 12:30', who: 'rahul', text: 'Voltas asked for the noise level to be at or below 40 dB(A). Please confirm.', key: 'noise' });
+  }
   const versions: Version[] = SEED_VERSIONS.map((v, i) => {
     const m = modelById(v.model);
     const snap = SNAPS[v.basis];
@@ -85,6 +106,14 @@ export function freshDB(): DB {
       { t: '2026-11-09 11:15', who: 'rahul', a: 'Logged request', obj: 'REQ-2611-023' },
     ],
     mails: [], lastSync: '2026-11-06 01:13', featurePrices: { ...FEATURE_PRICES }, timelines,
+    notifications: [
+      { id: 'N-1', to: 'mahendra', t: '2026-11-10 12:15', title: 'Rev 2 submitted: VL-185V-5S', body: 'Sana Qureshi resubmitted the spec. 3 fields changed.', rm: 'REQ-2611-025-M2', read: false, kind: 'submit' },
+      { id: 'N-2', to: 'sana', t: '2026-11-10 12:30', title: 'Remark on VL-185V-5S, noise', body: 'Rahul Bansal: Voltas asked for the noise level to be at or below 40 dB(A). Please confirm.', rm: 'REQ-2611-025-M2', key: 'noise', read: false, kind: 'remark' },
+    ],
+    outbox: [
+      { id: 'MAIL-1', t: '2026-11-10 12:15', from: 'bom-costing@ambergroupindia.example', to: [emailOf('rahul')], cc: [emailOf('mahendra')], subject: 'REQ-2611-025 · VL-185V-5S: spec Rev 2 submitted', body: 'Sana Qureshi submitted Rev 2 of the VL-185V-5S spec.\n\nChanged since Rev 1:\n• Performance: ISEER: 5.1 → ' + (vl?.spec.iseer ?? '') + '\n• Condenser: FPI: 18 → ' + (vl?.spec.cdFpi ?? '') + '\n• Noise level: 42 → ' + (vl?.spec.noise ?? '') + '\n\nOpen in BOM Costing to review.', rm: 'REQ-2611-025-M2', kind: 'submit' },
+    ],
+    seen: {},
   };
 }
 
@@ -97,7 +126,7 @@ export function loadDB(): DB {
     const s = storage()?.getItem(STORE_KEY);
     if (s) {
       const db = JSON.parse(s) as DB;
-      if (db && Array.isArray(db.requests) && db.requests.every((r) => r.group) && db.timelines && db.featurePrices) return db;
+      if (db && Array.isArray(db.requests) && db.requests.every((r) => r.group && r.revisions) && db.outbox && db.timelines && db.featurePrices) return db;
     }
   } catch { /* corrupt or blocked storage: fall back to seed */ }
   return freshDB();

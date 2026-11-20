@@ -4,12 +4,14 @@
    internal costing rows, change-point costs and part prices are only sent to Costing. */
 import { INTERNAL_KEYS, ALL_ROWS, computedValue, internalRefOf, isTbc, isTbd, num, quote, rowDef, validateSpec } from '../../domain/engine';
 import { can, canEditSpec, COSTABLE_STATUSES, isHeadOf, seesCosts, type Action } from '../../domain/permissions';
-import { APPROVED_PARTS, BASE_MODELS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, rmId, SAP_LPP, TEAMS, UPLOAD_SHEET } from '../../domain/seed';
+import { APPROVED_PARTS, BASE_MODELS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, COSTING_TEAM, emailOf, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, rmId, SAP_LPP, TEAMS, UPLOAD_SHEET } from '../../domain/seed';
 import { isIsoDate } from '../../domain/timeline';
-import type { ChangePoint, FeatureKey, LppMap, Milestone, NewPart, Person, PicSlot, Request, Scenario, Version } from '../../domain/types';
+import type { ChangePoint, FeatureKey, LppMap, Milestone, NewPart, Notification, OutboxMail, Person, PicSlot, Request, Scenario, Version } from '../../domain/types';
 import { ApiError, type ApiClient, type SpecPatch } from '../client';
 import { tracked } from '../inspector';
 import { getItem, matchPart, searchItems } from '../../domain/itemMaster';
+import { diffRevisions, snapshot } from '../../domain/revisions';
+import { quoteTemplate } from '../../domain/mail';
 import { freshDB, loadDB, requestDefaults, resetDB, saveDB, type DB } from './db';
 
 export interface MockOptions {
@@ -49,12 +51,13 @@ function valueError(k: string, v: string): string | null {
 }
 
 /** What a role may see of a request. */
-function viewFor(r: Request, u: Person): Request {
-  if (seesCosts(u.role)) return r;
+function viewFor(r: Request, u: Person, seen?: number): Request {
+  if (seesCosts(u.role)) return { ...r, seenRev: seen };
   const spec = { ...r.spec };
   INTERNAL_KEYS.forEach((k) => delete spec[k]);
   return {
-    ...r, spec, ref: internalRefOf(r.spec),
+    ...r, spec, ref: internalRefOf(r.spec), seenRev: seen,
+    remarks: r.remarks.filter((m) => !m.priv),
     // Internal rows never leave through the change log, and quoted prices / customer emails stay with Costing.
     specLog: r.specLog.filter((l) => !INTERNAL.has(l.k)),
     hist: r.hist.map((h) => (h.n && MONEY_NOTE.test(h.n) ? { ...h, n: 'Details visible to the costing team' } : h)),
@@ -97,7 +100,15 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
   const needStatus = (r: Request, ok: readonly string[], what: string) => {
     if (!ok.includes(r.status)) throw new ApiError(409, 'Cannot ' + what + ' while the request is ' + r.status);
   };
-  const out = (r: Request) => viewFor(r, me());
+  const out = (r: Request) => { const u = me(); return viewFor(r, u, DB.seen[u.id]?.[r.id]); };
+  const modelCode = (r: Request) => MODELS.find((m) => m.id === r.model)?.code ?? r.model;
+  let seq = Date.now() % 100000;
+  const notify = (to: string[], n: Omit<Notification, 'id' | 'to' | 't' | 'read'>) => {
+    [...new Set(to)].filter((p) => own(PEOPLE, p)).forEach((p) => DB.notifications.unshift({ ...n, id: 'N-' + ++seq, to: p, t: nowStamp(), read: false }));
+  };
+  const mail = (m: Omit<OutboxMail, 'id' | 't' | 'from'>) => { const x: OutboxMail = { ...m, id: 'MAIL-' + ++seq, t: nowStamp(), from: 'bom-costing@ambergroupindia.example' }; DB.outbox.unshift(x); return x; };
+  /** Everyone on a request-model: KAM, head, engineer, and Costing once the spec is approved. */
+  const people = (r: Request) => [r.kam ?? 'rahul', r.lead, r.assignee, ...((COSTABLE_STATUSES as readonly string[]).includes(r.status) ? COSTING_TEAM : [])].filter((p): p is string => !!p);
 
   const noDupes = <T extends { id: string }>(list: T[], what: string): T[] => {
     if (new Set(list.map((x) => x.id)).size !== list.length) throw new ApiError(400, what + ' has duplicate row ids');
@@ -169,8 +180,10 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
           id: rmId(group, i + 1), group, n: i + 1, model: m!.id, received: '2026-11-11', due: data.due, status: 'NEW', priority: data.priority,
           lead: team.head, assignee: null, via, note, ...requestDefaults(m!),
           specLog: [], hist: [{ t: nowStamp(), who: u.id, a: 'Logged request', n: via + ' · routed to ' + PEOPLE[team.head].name }], versions: [],
+          kam: u.id, revisions: [], remarks: [],
         }));
         DB.requests.unshift(...made);
+        notify([team.head], { kind: 'allocate', title: 'New request ' + group + ' for your team', body: made.length + ' model' + (made.length > 1 ? 's' : '') + ' to allocate: ' + made.map(modelCode).join(', '), rm: made[0].id });
         audit(u.id, 'Logged request (' + made.length + ' model' + (made.length > 1 ? 's' : '') + ') for ' + PEOPLE[team.head].name, group);
         return made.map(out);
       }),
@@ -186,6 +199,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         if (!eng || eng.role !== 'rnd' || !team?.members.includes(assignee)) throw new ApiError(400, 'Pick an engineer from your team');
         r.assignee = assignee; r.status = 'RND';
         r.hist.push({ t: nowStamp(), who: u.id, a: 'Allocated to ' + eng.name, n: 'Due ' + r.due });
+        notify([assignee], { kind: 'allocate', title: 'Spec to fill: ' + modelCode(r), body: u.name + ' allocated ' + r.id + ' to you. Due ' + r.due + '.', rm: r.id });
         audit(u.id, 'Allocated to ' + eng.name, id);
         return out(r);
       }),
@@ -318,8 +332,32 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         const r = req(id);
         if (!canEditSpec(u, r)) throw new ApiError(403, 'This spec is not open for you to submit');
         r.status = 'SUBMITTED';
-        r.hist.push({ t: nowStamp(), who: u.id, a: 'Submitted spec sheet', n: 'Sent to ' + (r.lead ? PEOPLE[r.lead].name : 'the R&D head') });
-        audit(u.id, 'Submitted spec', id);
+        // Every submit freezes a revision. The email and notifications list only what changed: field changes,
+        // change points and new parts. Never costs or prices, and never the Costing Specifications rows.
+        const prev = r.revisions[r.revisions.length - 1];
+        const rev = snapshot(r, (prev?.n ?? 0) + 1, u.id, nowStamp());
+        r.revisions.push(rev);
+        const lines: string[] = [];
+        if (prev) {
+          const d = diffRevisions(prev, rev);
+          d.fields.forEach((f) => lines.push('• ' + f.label + ': ' + (f.from || '(blank)') + ' → ' + (f.to || '(blank)')));
+          d.changes.added.forEach((c) => lines.push('• Change point added: ' + c.label + ' (' + (c.from || '—') + ' → ' + (c.to || '—') + ')'));
+          d.changes.removed.forEach((c) => lines.push('• Change point removed: ' + c.label));
+          d.parts.added.forEach((p) => lines.push('• New part added: ' + p.desc + (p.pc ? ' (' + p.pc + ')' : '')));
+          d.parts.removed.forEach((p) => lines.push('• New part removed: ' + p.desc));
+          d.parts.changed.forEach((p) => lines.push('• New part changed: ' + p.to.desc));
+        } else {
+          rev.changes.forEach((c) => lines.push('• ' + c.label + ': ' + (c.from || '—') + ' → ' + (c.to || '—')));
+          rev.parts.forEach((p) => lines.push('• New part: ' + p.desc + (p.pc ? ' (' + p.pc + ')' : '')));
+        }
+        const head = prev ? 'Changed since Rev ' + prev.n + ':' : 'Change points and new parts:';
+        const body = lines.length ? head + '\n' + lines.slice(0, 40).join('\n') : prev ? 'No changes since Rev ' + prev.n + '.' : 'No change points or new parts.';
+        r.hist.push({ t: nowStamp(), who: u.id, a: 'Submitted spec sheet (Rev ' + rev.n + ')', n: 'Sent to ' + (r.lead ? PEOPLE[r.lead].name : 'the R&D head') });
+        const kam = r.kam ?? 'rahul';
+        mail({ kind: 'submit', rm: r.id, to: [emailOf(kam)], cc: r.lead ? [emailOf(r.lead)] : [], subject: r.group + ' · ' + modelCode(r) + ': spec Rev ' + rev.n + ' submitted',
+          body: u.name + ' submitted Rev ' + rev.n + ' of the ' + modelCode(r) + ' spec.\n\n' + body + '\n\nOpen in BOM Costing to review.' });
+        notify([r.lead ?? '', ...COSTING_TEAM], { kind: 'submit', title: 'Rev ' + rev.n + ' submitted: ' + modelCode(r), body, rm: r.id });
+        audit(u.id, 'Submitted spec Rev ' + rev.n, id);
         return out(r);
       }),
 
@@ -336,6 +374,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         }
         r.status = ok ? 'APPROVED' : 'RETURNED';
         r.hist.push({ t: nowStamp(), who: u.id, a: ok ? 'Approved spec' : 'Returned spec to R&D', n: note || (ok ? 'Locked for costing' : '') });
+        notify([r.assignee ?? '', r.kam ?? '', ...(ok ? COSTING_TEAM : [])], { kind: 'decide', title: (ok ? 'Spec approved: ' : 'Spec returned: ') + modelCode(r), body: u.name + (ok ? ' approved the spec. It is locked for costing.' : ' returned it: ' + String(note).slice(0, 300)), rm: r.id });
         audit(u.id, ok ? 'Approved spec' : 'Returned spec', id);
         return out(r);
       }),
@@ -504,19 +543,74 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         return sc;
       }),
 
-    sendMail: (verId, to) =>
+    sendMail: (verId, input) =>
       call('POST', '/api/mail/send', () => {
         const u = allow('mail:send', 'Only the costing team can send quotations');
-        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) throw new ApiError(400, 'Enter a valid customer email address');
+        const EMAIL = /^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/;
+        const clean = (l: unknown) => (Array.isArray(l) ? [...new Set(l.map((x) => String(x).trim().toLowerCase()))].filter(Boolean) : []);
+        const to = clean(input?.to), cc = clean(input?.cc);
+        if (!to.length) throw new ApiError(400, 'Add at least one customer email address in To');
+        if (to.length + cc.length > 20) throw new ApiError(400, 'Up to 20 recipients');
+        const bad = [...to, ...cc].find((a) => !EMAIL.test(a) || a.length > 120);
+        if (bad) throw new ApiError(400, bad + ' is not a valid email address');
         const v = DB.versions.find((x) => x.id === verId);
         if (!v) throw new ApiError(404, 'Version ' + verId + ' not found');
-        v.status = 'SENT'; v.sentTo = to;
+        const m = MODELS.find((x) => x.id === v.model)!;
+        const t = quoteTemplate(m.brand, m.name, m.code, v.v, v.quarter, v.total, v.basis, u.name);
+        v.status = 'SENT'; v.sentTo = to.join(', ');
         const r = DB.requests.find((x) => x.id === v.req);
-        if (r) { r.status = 'SENT'; r.hist.push({ t: nowStamp(), who: u.id, a: 'Sent customer sheet', n: 'v' + v.v + ' to ' + to }); }
-        DB.mails.unshift({ t: nowStamp(), to, ver: verId });
-        audit(u.id, 'Emailed customer sheet v' + v.v + ' to ' + to, v.req);
+        if (r) { r.status = 'SENT'; r.hist.push({ t: nowStamp(), who: u.id, a: 'Sent customer sheet', n: 'v' + v.v + ' to ' + v.sentTo + (cc.length ? ' (cc ' + cc.join(', ') + ')' : '') }); }
+        DB.mails.unshift({ t: nowStamp(), to: v.sentTo, ver: verId });
+        mail({ kind: 'quote', costing: true, rm: v.req, to, cc, subject: t.subject, body: t.body, attachment: { name: 'BOM_Costing_' + m.code.replace(/[^A-Za-z0-9._-]+/g, '_') + '_v' + v.v + '_customer.xlsx', rows: 0 } });
+        if (r) notify([r.kam ?? ''], { kind: 'quote', title: 'Quote sent: ' + m.code, body: u.name + ' sent the quotation to ' + to.length + ' customer contact' + (to.length > 1 ? 's' : '') + '.', rm: r.id });
+        audit(u.id, 'Emailed customer sheet v' + v.v + ' to ' + v.sentTo, v.req);
         return v;
       }, 900),
+
+    addRemark: (id, input) =>
+      call('POST', '/api/requests/' + id + '/remarks', () => {
+        const u = me();
+        if (u.role === 'admin') throw new ApiError(403, 'Admins cannot post remarks');
+        const r = req(id);
+        const text = typeof input?.text === 'string' ? input.text.trim() : '';
+        if (!text || text.length > 1000) throw new ApiError(400, 'A remark is 1 to 1000 characters');
+        if (input.key != null && (typeof input.key !== 'string' || !(rowDef(input.key) || input.key === 'baseModel'))) throw new ApiError(400, 'Unknown spec cell');
+        if (input.key && INTERNAL.has(input.key) && !seesCosts(u.role)) throw new ApiError(403, 'That cell is Costing only');
+        // Costing's remarks that mention money, or that it marks private, stay with Costing.
+        const priv = seesCosts(u.role) && (!!input.priv || MONEY_NOTE.test(text) || /\b(rs\.?|inr|price|cost|margin)\b/i.test(text) || (!!input.key && INTERNAL.has(input.key)));
+        const m = { id: 'RM-' + ++seq, t: nowStamp(), who: u.id, text, key: input.key || undefined, priv: priv || undefined };
+        r.remarks.push(m);
+        const to = (priv ? COSTING_TEAM : people(r)).filter((p) => p !== u.id);
+        const where = m.key ? ', ' + (rowDef(m.key)?.label ?? 'Base model') : '';
+        notify(to, { kind: 'remark', title: 'Remark on ' + modelCode(r) + where, body: u.name + ': ' + text.slice(0, 240), rm: r.id, key: m.key });
+        audit(u.id, 'Posted a remark' + (priv ? ' (Costing only)' : ''), id);
+        return out(r);
+      }, 250),
+
+    notifications: () => call('GET', '/api/notifications', () => { const u = me(); return DB.notifications.filter((n) => n.to === u.id).slice(0, 60); }, 150),
+
+    markRead: (ids) =>
+      call('POST', '/api/notifications/read', () => {
+        const u = me();
+        DB.notifications.forEach((n) => { if (n.to === u.id && (ids === 'all' || (Array.isArray(ids) && ids.includes(n.id)))) n.read = true; });
+        return DB.notifications.filter((n) => n.to === u.id).slice(0, 60);
+      }, 120),
+
+    markSeen: (id) =>
+      call('POST', '/api/requests/' + id + '/seen', () => {
+        const u = me();
+        const r = req(id);
+        (DB.seen[u.id] ??= {})[r.id] = r.revisions[r.revisions.length - 1]?.n ?? 0;
+        return out(r);
+      }, 80),
+
+    outbox: () =>
+      call('GET', '/api/outbox', () => {
+        const u = me();
+        if (seesCosts(u.role)) return DB.outbox;
+        // Quotation emails carry prices: other roles see that one went out, not what it said.
+        return DB.outbox.map((m) => (m.costing ? { ...m, body: 'Quotation details are visible to the costing team only.', attachment: m.attachment ? { name: 'Quotation attachment (Costing only)', rows: 0 } : undefined } : m));
+      }, 200),
 
     audit: () => call('GET', '/api/audit?limit=50', () => { me(); return DB.audit; }, 200),
 

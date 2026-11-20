@@ -66,7 +66,12 @@ export function createHttpClient(baseUrl: string): ApiClient {
     sapLpp: (materials) => send('GET', `/api/sap/lpp?material=${materials.map(enc).join(',')}`),
     scenarios: () => send('GET', '/api/simulations'),
     saveScenario: (sc) => send('POST', '/api/simulations', sc),
-    sendMail: (versionId, to) => send('POST', '/api/mail/send', { versionId, to }),
+    sendMail: (versionId, input) => send('POST', '/api/mail/send', { versionId, ...input }),
+    addRemark: (id, input) => send('POST', `/api/requests/${enc(id)}/remarks`, input),
+    notifications: () => send('GET', '/api/notifications'),
+    markRead: (ids) => send('POST', '/api/notifications/read', { ids }),
+    markSeen: (id) => send('POST', `/api/requests/${enc(id)}/seen`, {}),
+    outbox: () => send('GET', '/api/outbox'),
     audit: () => send('GET', '/api/audit?limit=50'),
     resetDemo: () => send('POST', '/api/admin/reset-demo', {}),
   };

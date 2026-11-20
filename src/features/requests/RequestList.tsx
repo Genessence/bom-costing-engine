@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Avatar, BrandDot, Loaded, StatusPill } from '../../components/ui';
 import { queueFor } from '../../domain/permissions';
 import { groupRequests } from '../../domain/requests';
+import { isChanged } from '../../domain/revisions';
 import { MODELS } from '../../domain/seed';
 import { useSession, useUser } from '../../state/session';
 import { useUiState } from '../../state/uiMemory';
@@ -43,7 +44,7 @@ export function RequestList() {
             <table className="tbl"><thead><tr><th>Request</th><th>Models</th><th>Received</th><th>R&amp;D head</th><th>R&amp;D</th><th>Status</th><th className="r">Due</th></tr></thead><tbody>
               {list.map((g) => { const x = g.models[0], m = model(x.model), eng = [...new Set(g.models.map((r) => r.assignee).filter(Boolean))] as string[]; return (
                 <tr key={g.id} className="click" tabIndex={0} onClick={() => nav('/requests/' + g.id)} onKeyDown={(e) => { if (e.key === 'Enter') nav('/requests/' + g.id); }}>
-                  <td><b className="num">{g.id}</b><div className="small muted">{x.priority} priority</div></td>
+                  <td><b className="num">{g.id}</b>{g.models.some(isChanged) ? <span className="chip up" style={{ marginLeft: 6 }}>Changed</span> : null}<div className="small muted">{x.priority} priority</div></td>
                   <td><BrandDot b={m.brand} /><div className="small sub">{g.models.map((r) => model(r.model).code).join(', ')}</div></td>
                   <td className="small">{x.received}</td>
                   <td>{x.lead ? <Avatar id={x.lead} size={24} /> : <span className="muted small">Unrouted</span>}</td>
