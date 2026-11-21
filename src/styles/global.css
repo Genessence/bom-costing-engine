@@ -525,12 +525,7 @@ body:has(.scrim) .api-pill{right:auto;left:18px}
 .brand-name{font-size:17px;font-weight:600}
 .spec-acc{width:100%;background:none;border:0;border-bottom:1px solid var(--line-2);cursor:pointer;text-align:left;color:inherit;gap:8px;flex-wrap:wrap}
 .spec-acc:hover{background:var(--paper-2)}
-.cs-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
-.cs-item{border:1px solid var(--line-2);border-radius:var(--r-sm);padding:8px 10px;display:grid;gap:3px;background:var(--paper)}
-.cs-item.bad{border-color:#F0C9C1;background:var(--up-wash)}
-.cs-item.tbd{border-style:dashed}
-.cs-val{font-family:var(--mono,ui-monospace,Menlo,monospace);font-size:12.5px;word-break:break-word}
-.who-it:focus-visible,.bell-pop button:focus-visible,.who-pop button:focus-visible,.cs-card button:focus-visible{outline:2px solid var(--pine);outline-offset:-2px}
+.who-it:focus-visible,.bell-pop button:focus-visible,.who-pop button:focus-visible,.cs2 button:focus-visible,.cs2 a:focus-visible{outline:2px solid var(--pine);outline-offset:-2px}
 .chips:focus-within{outline:2px solid var(--pine)}
 .bell-n{background:#C0392B}
 .row-btn{font:inherit;color:inherit;text-align:left;padding:0}
@@ -539,3 +534,38 @@ body:has(.scrim) .api-pill{right:auto;left:18px}
 .acc-h{margin:0;font-size:inherit;font-weight:inherit}
 .ob-btn{display:grid;gap:3px;width:100%;text-align:left;background:none;border:0;padding:10px 14px;cursor:pointer;color:inherit;font:inherit}
 .ob-list li{padding:0}
+
+/* ----- Costing Specifications (workbench) ----- */
+.cs2{overflow:hidden}
+.cs2-h{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line-2);flex-wrap:wrap}
+.cs2-toggle{display:flex;align-items:center;gap:8px;border:0;background:none;padding:0;cursor:pointer;color:inherit}
+.cs2-toggle h3{margin:0;font-size:15px}
+.cs2-caret{color:var(--ink-3);width:12px}
+.cs2-lock{display:inline-flex;gap:4px;align-items:center;font-size:12px;color:var(--warn);background:var(--warn-wash);border-radius:999px;padding:2px 9px}
+.cs2-sum{display:inline-flex;align-items:center;gap:6px;color:var(--ink-2)}
+.cs2-dot{width:8px;height:8px;border-radius:50%}
+.cs2-dot.ok{background:var(--mint)}.cs2-dot.bad{background:var(--up)}
+.cs2-switch{display:inline-flex;align-items:center;gap:6px;color:var(--ink-2);cursor:pointer}
+.cs2-body{padding:4px 16px 12px}
+.cs2-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px}
+.cs2-row{display:grid;grid-template-columns:110px minmax(0,1fr) auto auto;gap:12px;align-items:start;padding:9px 0 9px 10px;border-bottom:1px solid var(--line-2);border-left:3px solid transparent;margin-left:-10px}
+.cs2-row.bad{border-left-color:var(--up)}
+.cs2-row.tbd{border-left-color:var(--pl)}
+.cs2-label{font-size:12.5px;color:var(--ink-3);padding-top:2px}
+.cs2-main{display:grid;gap:2px;min-width:0}
+.cs2-val{font-size:13.5px;font-weight:500;color:var(--ink);word-break:break-word;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.cs2-tag{font-size:11px;font-weight:500;color:var(--cu);background:#FFF1E6;border-radius:999px;padding:1px 7px}
+.cs2-sub{font-size:12px;color:var(--ink-3)}
+.cs2-issue{font-size:12px;color:var(--up)}
+.cs2-row.tbd .cs2-issue{color:var(--warn)}
+.cs2-drive{font-size:12.5px;color:var(--ink-2);padding-top:2px;white-space:nowrap}
+.cs2-act{display:flex;gap:2px;opacity:.55;transition:opacity .12s}
+.cs2-row:hover .cs2-act,.cs2-act:focus-within{opacity:1}
+@media (hover:none){.cs2-act{opacity:1}}
+.icon-btn{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:6px;border:0;background:none;color:var(--ink-2);font-size:14px;cursor:pointer;text-decoration:none}
+.icon-btn:hover{background:var(--paper-2);color:var(--ink)}
+.icon-btn:disabled{opacity:.4;cursor:default}
+.cs2-edit{display:flex;gap:6px;align-items:center}.cs2-edit .inp{flex:1;min-width:0}
+.cs2-foot{margin:10px 0 0}
+@media (max-width:1000px){.cs2-list{grid-template-columns:1fr}}
+@media (max-width:560px){.cs2-row{grid-template-columns:1fr auto}.cs2-label{grid-column:1 / -1}.cs2-drive{grid-column:2;grid-row:2}.cs2-act{grid-column:1 / -1;opacity:1}}

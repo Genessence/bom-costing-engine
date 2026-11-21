@@ -12,6 +12,7 @@ import { fmt } from '../../domain/format';
 import { IDU_LINES, ODU_LINES } from '../../domain/seed';
 import type { CostLine, PartSlot, Request } from '../../domain/types';
 import { useSession } from '../../state/session';
+import { useUiState } from '../../state/uiMemory';
 import { useToast } from '../../state/toasts';
 
 type Q = ReturnType<typeof quote>;
@@ -30,61 +31,82 @@ export function CostingSpecsCard({ x, c }: { x: Request; c: Q }) {
   const [edit, setEdit] = useState<CsKey | null>(null);
   const [val, setVal] = useState('');
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useUiState('csOpen', () => true);
+  const [onlyIssues, setOnlyIssues] = useUiState('csIssues', () => false);
   const rows = costingSpecRows(x.spec);
   const flags = rows.filter((r) => r.mismatch || r.placeholder);
+  const edited = rows.filter((r) => r.overridden).length;
   const locked = x.status === 'SENT';
+  const shown = onlyIssues && flags.length ? flags : rows;
 
+  const focusEdit = (k: CsKey) => setTimeout(() => document.getElementById('cs-ov-' + k)?.focus(), 0);
   const save = async (k: CsKey, v: string) => {
     setBusy(true);
     try {
       await api.saveInternal(x.id, { [k]: v });
       await refresh('requests', 'audit');
-      toast(v ? 'Override saved and logged' : 'Back to the generated shorthand');
+      toast(v ? 'Override saved and logged' : 'Back to the generated value');
       setEdit(null);
-      setTimeout(() => document.getElementById('cs-ov-' + k)?.focus(), 0);
+      focusEdit(k);
     } catch (e) { toast((e as Error).message, true); }
     setBusy(false);
   };
   const drives = (r: CsRow) => { const f = DRIVES[r.k]; if (!f) return null; const ls = c.lines.filter(f); return ls.length ? ls.reduce((a, b) => a + b.cost, 0) : null; };
+  const cancel = (k: CsKey) => { setEdit(null); focusEdit(k); };
 
   return (
-    <section className="panel cs-card" aria-labelledby="csTitle" style={{ marginBottom: 16 }}>
-      <div className="panel-h"><h3 id="csTitle">Costing Specifications</h3><span className="chip warn">Costing only</span>
-        {flags.length ? <span className="chip up">{flags.length} to check</span> : <span className="chip down">All consistent</span>}
-        <span className="spacer"></span><span className="small muted">Rows 106–119, generated from the spec. Never on the customer sheet, email or export.</span></div>
-      <div className="panel-b">
-        <div className="cs-grid" role="list">
-          {rows.map((r) => {
-            const d = drives(r);
-            return (
-              <div key={r.k} role="listitem" className={'cs-item ' + (r.mismatch ? 'bad' : r.placeholder ? 'tbd' : '')}>
-                <div className="row-x small" style={{ gap: 6 }}>
-                  <b>{r.label}</b>
-                  {r.overridden ? <span className="chip warn" title={'Generated: ' + r.auto}>Overridden</span> : <span className="chip">Auto</span>}
-                  {r.placeholder ? <span className="chip up">TBD</span> : null}
-                  <span className="spacer"></span>
-                  {d != null ? <span className="num small muted">Drives {fmt.inr(d)}</span> : null}
-                </div>
-                {edit === r.k ? (
-                  <form className="row-x" style={{ gap: 4, marginTop: 4 }} onSubmit={(e) => { e.preventDefault(); void save(r.k, val.trim()); }}>
-                    <label className="sr-only" htmlFor={'cs-' + r.k}>{r.label}</label>
-                    <input id={'cs-' + r.k} className="inp sm" style={{ flex: 1 }} value={val} maxLength={200} autoFocus onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setEdit(null); setTimeout(() => document.getElementById('cs-ov-' + r.k)?.focus(), 0); } }} />
-                    <button className="btn sm primary" disabled={busy}>{busyLabel(busy, 'Save', 'Saving')}</button>
-                    <button type="button" className="btn sm ghost" onClick={() => { setEdit(null); setTimeout(() => document.getElementById('cs-ov-' + r.k)?.focus(), 0); }}>Cancel</button>
-                  </form>
-                ) : <div className="cs-val">{r.value}</div>}
-                {r.mismatch ? <div className="small diff-up" role="note">⚠ {r.mismatch}</div> : null}
-                {r.overridden ? <div className="small muted">Generated: {r.auto}</div> : null}
-                <div className="row-x small" style={{ gap: 8, marginTop: 2 }}>
-                  <Link to={'/spec/' + x.id + '?cell=' + encodeURIComponent(r.source[0])} title={'Built from ' + r.source.map(specLabel).join(', ')}>Jump to {specLabel(r.source[0]).split(': ').pop()}</Link>
-                  {!locked && edit !== r.k ? <button id={'cs-ov-' + r.k} className="linkish" onClick={() => { setEdit(r.k); setVal(r.value); }}>Override</button> : null}
-                  {!locked && r.overridden && edit !== r.k ? <button className="linkish" onClick={() => void save(r.k, '')} disabled={busy}>Use generated</button> : null}
-                </div>
-              </div>
-            );
-          })}
+    <section className="panel cs2" aria-labelledby="csTitle" style={{ marginBottom: 16 }}>
+      <header className="cs2-h">
+        <button className="cs2-toggle" aria-expanded={open} aria-controls="csBody" onClick={() => setOpen(!open)}>
+          <span className="cs2-caret" aria-hidden="true">{open ? '▾' : '▸'}</span>
+          <h3 id="csTitle">Costing Specifications</h3>
+        </button>
+        <span className="cs2-lock" title="Never on the customer sheet, email or export"><span aria-hidden="true">🔒</span> Costing only</span>
+        <span className="spacer"></span>
+        <span className="cs2-sum small">
+          {flags.length ? <span className="cs2-dot bad" aria-hidden="true"></span> : <span className="cs2-dot ok" aria-hidden="true"></span>}
+          {flags.length ? flags.length + ' to check' : 'All consistent'}{edited ? ' · ' + edited + ' edited' : ''}
+        </span>
+        {open && flags.length ? (
+          <label className="cs2-switch small"><input type="checkbox" checked={onlyIssues} onChange={(e) => setOnlyIssues(e.target.checked)} /> Only issues</label>
+        ) : null}
+      </header>
+      {open ? (
+        <div id="csBody" className="cs2-body">
+          <ul className="cs2-list">
+            {shown.map((r) => {
+              const d = drives(r);
+              const issue = r.mismatch ?? (r.placeholder ? 'Has a TBD placeholder' : null);
+              return (
+                <li key={r.k} className={'cs2-row' + (r.mismatch ? ' bad' : r.placeholder ? ' tbd' : '')}>
+                  <span className="cs2-label">{r.label}</span>
+                  <div className="cs2-main">
+                    {edit === r.k ? (
+                      <form className="cs2-edit" onSubmit={(e) => { e.preventDefault(); void save(r.k, val.trim()); }}>
+                        <label className="sr-only" htmlFor={'cs-' + r.k}>{r.label}</label>
+                        <input id={'cs-' + r.k} className="inp sm" value={val} maxLength={200} autoFocus onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') cancel(r.k); }} />
+                        <button className="btn sm primary" disabled={busy}>{busyLabel(busy, 'Save', 'Saving')}</button>
+                        <button type="button" className="btn sm ghost" onClick={() => cancel(r.k)}>Cancel</button>
+                      </form>
+                    ) : (
+                      <span className="cs2-val">{r.value}{r.overridden ? <span className="cs2-tag" title={'Generated: ' + r.auto}>Edited</span> : null}</span>
+                    )}
+                    {r.overridden && edit !== r.k ? <span className="cs2-sub">Generated: {r.auto}</span> : null}
+                    {issue ? <span className="cs2-issue" role="note">{issue}</span> : null}
+                  </div>
+                  <span className="cs2-drive num">{d != null ? fmt.inr(d) : ''}</span>
+                  <span className="cs2-act">
+                    {!locked && edit !== r.k ? <button id={'cs-ov-' + r.k} className="icon-btn" onClick={() => { setEdit(r.k); setVal(r.value); }} aria-label={'Override ' + r.label} title="Override">✎</button> : null}
+                    {!locked && r.overridden && edit !== r.k ? <button className="icon-btn" onClick={() => void save(r.k, '')} disabled={busy} aria-label={'Use the generated ' + r.label} title="Use generated">↺</button> : null}
+                    <Link className="icon-btn" to={'/spec/' + x.id + '?cell=' + encodeURIComponent(r.source[0])} aria-label={'Jump to ' + specLabel(r.source[0])} title={'Built from ' + r.source.map(specLabel).join(', ')}>↗</Link>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="cs2-foot small muted">Generated from the spec rows (Amber rows 106–119). Amounts are the cost each line drives in this quote. Overrides are logged.</p>
         </div>
-      </div>
+      ) : null}
     </section>
   );
 }
