@@ -2,7 +2,7 @@
    every call logged to the inspector. Returns deep copies so callers can't mutate the "server" state.
    Like a real server it never trusts the client: role, status and input are checked on every call, and
    internal costing rows, change-point costs and part prices are only sent to Costing. */
-import { INTERNAL_KEYS, ALL_ROWS, computedValue, internalFlagsOf, isTbc, isTbd, num, quote, rowDef, validateSpec } from '../../domain/engine';
+import { INTERNAL_KEYS, ALL_ROWS, computedValue, internalFlagsOf, isTbc, isTbd, num, quote, rowDef, specLabel, validateSpec } from '../../domain/engine';
 import { can, canEditSpec, canRecheck, canRemark, COSTABLE_STATUSES, isHeadOf, seesCosts, type Action } from '../../domain/permissions';
 import { APPROVED_PARTS, BASE_MODELS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, COSTING_TEAM, emailOf, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, rmId, SAP_LPP, TEAMS, UPLOAD_SHEET } from '../../domain/seed';
 import { isIsoDate } from '../../domain/timeline';
@@ -233,8 +233,10 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
           if (t && (!own(PEOPLE, t.owner) || !isIsoDate(t.due))) throw new ApiError(400, 'A TBD needs an owner and a due date');
         });
         let n = 0;
+        const keys: string[] = [];
         Object.entries(fields).forEach(([k, v]) => {
           if ((r.spec[k] ?? '') === v) return;
+          keys.push(k);
           r.specLog.push({ t: nowStamp(), who: u.id, k, from: r.spec[k] ?? '', to: v });
           r.spec[k] = v;
           n++;
@@ -244,6 +246,17 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         if (parts) { r.specLog.push({ t: nowStamp(), who: u.id, k: 'parts', from: r.parts.length + ' rows', to: parts.length + ' rows' }); r.parts = parts; n++; }
         if (patch.tbd) Object.entries(patch.tbd).forEach(([k, t]) => { if (t) r.tbd[k] = { owner: t.owner, due: t.due }; else delete r.tbd[k]; });
         audit(u.id, 'Edited ' + n + ' spec item(s)', id);
+        // The KAM and the R&D head hear about saved edits as they happen. One unread notification per request and
+        // person, updated on each save, so a busy editing session doesn't flood the bell. Spec values only: never prices.
+        if (n) [r.kam ?? 'rahul', r.lead ?? ''].filter((p) => p && p !== u.id && own(PEOPLE, p)).forEach((p) => {
+          const open = DB.notifications.find((x) => x.to === p && x.rm === r.id && x.kind === 'edit' && !x.read);
+          const all = [...new Set([...(open?.keys ?? []), ...keys])];
+          const lists = [changes ? 'change points' : '', parts ? 'new parts' : ''].filter(Boolean).join(' and ');
+          const body = u.name + ' changed ' + (all.length ? all.slice(0, 6).map(specLabel).join(', ') + (all.length > 6 ? ' and ' + (all.length - 6) + ' more' : '') : '') + (all.length && lists ? ', and the ' : lists ? 'the ' : '') + lists + '. Open to see the highlighted fields.';
+          const title = 'Spec updated: ' + modelCode(r);
+          if (open) { Object.assign(open, { body, keys: all, key: all[all.length - 1] ?? open.key, t: nowStamp() }); DB.notifications.splice(DB.notifications.indexOf(open), 1); DB.notifications.unshift(open); }
+          else DB.notifications.unshift({ id: 'N-' + ++seq, to: p, t: nowStamp(), read: false, kind: 'edit', title, body, rm: r.id, key: keys[keys.length - 1], keys });
+        });
         return out(r);
       }),
 
@@ -379,7 +392,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         const kam = r.kam ?? 'rahul';
         mail({ kind: 'submit', rm: r.id, to: [emailOf(kam)], cc: r.lead ? [emailOf(r.lead)] : [], subject: r.group + ' · ' + modelCode(r) + ': spec Rev ' + rev.n + ' submitted',
           body: u.name + ' submitted Rev ' + rev.n + ' of the ' + modelCode(r) + ' spec.\n\n' + body + '\n\nOpen in BOM Costing to review.' });
-        notify([r.lead ?? '', ...COSTING_TEAM], { kind: 'submit', title: 'Rev ' + rev.n + ' submitted: ' + modelCode(r), body, rm: r.id });
+        notify([r.lead ?? '', r.kam ?? 'rahul', ...COSTING_TEAM], { kind: 'submit', title: 'Rev ' + rev.n + ' submitted: ' + modelCode(r), body, rm: r.id });
         audit(u.id, 'Submitted spec Rev ' + rev.n, id);
         return out(r);
       }),

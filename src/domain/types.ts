@@ -188,7 +188,7 @@ export interface SpecLogEntry { t: string; who: string; k: string; from: string 
 export interface Revision { n: number; t: string; by: string; spec: Spec; changes: ChangePoint[]; parts: NewPart[]; note?: string }
 /** A remark on a model, optionally pinned to a spec cell. `priv` remarks (Costing only) never reach other roles. */
 export interface Remark { id: string; t: string; who: string; text: string; key?: string; priv?: boolean }
-export interface Notification { id: string; to: string; t: string; title: string; body: string; rm: string; key?: string; read: boolean; kind: 'submit' | 'remark' | 'allocate' | 'decide' | 'quote' | 'spike' }
+export interface Notification { id: string; to: string; t: string; title: string; body: string; rm: string; key?: string; read: boolean; kind: 'submit' | 'remark' | 'allocate' | 'decide' | 'quote' | 'spike' | 'edit'; /** Fields counted in a coalesced 'edit' notification. */ keys?: string[] }
 export interface OutboxMail {
   id: string; t: string; from: string; to: string[]; cc: string[]; subject: string; body: string;
   attachment?: { name: string; rows: number }; rm?: string; kind: 'submit' | 'quote' | 'remark';

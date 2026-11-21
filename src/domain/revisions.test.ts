@@ -29,6 +29,14 @@ describe('revisions', () => {
     ] });
     expect(live).toEqual({ noise: { from: '42', to: '40', who: 'sana', t: '2026-11-10 11:05' } });
   });
+  it('after a submit (no edits since the last revision) highlights what that revision changed', () => {
+    const r0 = snapshot(base, 1, 'sana', '2026-11-10 10:00');
+    const r1 = snapshot({ ...base, spec: { ...base.spec, noise: '40' } }, 2, 'sana', '2026-11-10 12:00');
+    const log = [{ t: '2026-11-10 11:00', who: 'sana', k: 'noise', from: String(base.spec.noise ?? ''), to: '40' }];
+    expect(liveChanges({ spec: r1.spec, revisions: [r0, r1], specLog: log })).toEqual({ noise: { from: String(base.spec.noise ?? ''), to: '40', who: 'sana', t: '2026-11-10 11:00' } });
+    // Rev 1: against the spec as logged.
+    expect(Object.keys(liveChanges({ spec: { ...base.spec, noise: '40' }, revisions: [snapshot({ ...base, spec: { ...base.spec, noise: '40' } }, 1, 'sana', '2026-11-10 12:00')], specLog: log }))).toEqual(['noise']);
+  });
   it('the Changed badge shows until the viewer opens the latest revision', () => {
     const revs = [snapshot(base, 1, 's', 't1'), snapshot(base, 2, 's', 't2')];
     expect(isChanged({ revisions: revs, seenRev: 1 })).toBe(true);

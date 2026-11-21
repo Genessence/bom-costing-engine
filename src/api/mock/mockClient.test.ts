@@ -494,4 +494,33 @@ describe('mock API', () => {
     await api.resetDemo();
     expect((await api.commodities('manual')).manual.CU).toBe(14101.73);
   });
+
+describe('spec edit notifications', () => {
+  it('tells the KAM and the R&D head about saved edits (one per request, updated on each save) and about the submit', async () => {
+    const api = mk();
+    await api.login('ritika');
+    const r = (await api.requests()).find((x) => x.id === 'REQ-2611-019-M1')!;
+    const kam = r.kam ?? 'rahul', head = r.lead!;
+    await api.saveSpec(r.id, { fields: { noise: '37' } });
+    await api.saveSpec(r.id, { fields: { iseer: '4.4' } });
+    for (const p of [kam, head]) {
+      await api.login(p);
+      const ns = (await api.notifications()).filter((n) => n.rm === r.id && n.kind === 'edit');
+      expect(ns).toHaveLength(1);
+      expect(ns[0].body).toMatch(/Indoor Noise|noise/i);
+      expect(ns[0].body).toMatch(/ISEER/i);
+      expect(ns[0].key).toBe('iseer');
+      expect(ns[0].body).not.toMatch(/₹|cost|price/i);
+    }
+    await api.login('ritika');
+    expect((await api.notifications()).some((n) => n.kind === 'edit')).toBe(false); // not to the editor
+    await api.submitSpec(r.id);
+    await api.login(kam);
+    expect((await api.notifications()).some((n) => n.rm === r.id && n.kind === 'submit')).toBe(true);
+    // After the submit the KAM still gets the changed fields to highlight.
+    const after = (await api.requests()).find((x) => x.id === r.id)!;
+    const { liveChanges } = await import('../../domain/revisions');
+    expect(Object.keys(liveChanges(after))).toEqual(expect.arrayContaining(['noise', 'iseer']));
+  });
+});
 });

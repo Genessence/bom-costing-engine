@@ -8,7 +8,7 @@ import { formBlocks } from '../../domain/amber/formLayout';
 import { ChangeGrid, PartGrid } from './ListSections';
 import { RemarksPanel, RevisionsPanel, WhatChangedPanel } from './SpecSide';
 import { costingSpecRows } from '../../domain/costingSpecs';
-import { isChanged, liveChanges } from '../../domain/revisions';
+import { isChanged, liveBaseline, liveChanges } from '../../domain/revisions';
 import {
   computedValue, internalSummary, isTbd, partFill, quote, rowDef, rowVisible, specLabel, validateSpec, type SpecRowDef,
 } from '../../domain/engine';
@@ -366,7 +366,7 @@ function Sheet({ x }: { x: Request }) {
                 {fl.map((r) => <CheckItem key={'cs' + r.k} k={r.mismatch ? r.source[r.k === 'iEva' || r.k === 'iCond' ? 4 : 0] : r.k} sev="warn" msg={r.mismatch ?? r.label + ' has a TBD placeholder: ' + r.value} onJump={jump} />)}
               </div>) : null; })() : null}
           </div></div>
-          {nLive ? <div className="note" role="status"><b>{nLive} field{nLive > 1 ? 's' : ''} changed since {x.revisions.length ? 'Rev ' + x.revisions[x.revisions.length - 1].n : 'the request was logged'}.</b> Highlighted in yellow; hover a cell for from → to, who and when. Updates live.</div> : null}
+          {nLive ? <div className="note" role="status"><b>{nLive} field{nLive > 1 ? 's' : ''} changed since {liveBaseline(x)}.</b> Highlighted in yellow with the old value, who changed it and when. Updates live.</div> : null}
           <RemarksPanel x={x} selKey={selKey} canPost={canRemark(u, x)} costing={costs} onJump={(k) => jump(k)}
             onPosted={(r) => patch({ requests: data.requests.map((q) => (q.id === r.id ? r : q)) })} />
           <RevisionsPanel x={x} />

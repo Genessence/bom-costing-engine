@@ -44,9 +44,9 @@ export function diffRevisions(a: Revision, b: Revision): RevDiff {
 export const diffCount = (d: RevDiff) => d.fields.length + d.changes.added.length + d.changes.removed.length + d.parts.added.length + d.parts.removed.length + d.parts.changed.length;
 
 export interface LiveMark { from: string; to: string; who: string; t: string }
-/** Saved edits since the last revision, newest per field: value at the revision → value now, who, when. */
-export function liveChanges(r: Pick<Request, 'spec' | 'specLog' | 'revisions'>): Record<string, LiveMark> {
-  const last = r.revisions[r.revisions.length - 1];
+/** Fields changed since revision `idx` (-1: since the request was logged): value then → value now, who, when. */
+function marksSince(r: Pick<Request, 'spec' | 'specLog' | 'revisions'>, idx: number): Record<string, LiveMark> {
+  const last = idx >= 0 ? r.revisions[idx] : undefined;
   const since = last ? last.t : '';
   const out: Record<string, LiveMark> = {};
   r.specLog.forEach((l) => {
@@ -57,6 +57,24 @@ export function liveChanges(r: Pick<Request, 'spec' | 'specLog' | 'revisions'>):
     out[l.k] = { from: String(base), to: String(now), who: l.who, t: l.t };
   });
   return out;
+}
+
+/**
+ * The fields to highlight for watchers. While R&D has saved edits since the last revision, those edits (against
+ * that revision). Once submitted (no edits since), what the latest revision changed against the one before it, or
+ * against the spec as logged for Rev 1. So the KAM still sees the highlights after the engineer submits.
+ */
+export function liveChanges(r: Pick<Request, 'spec' | 'specLog' | 'revisions'>): Record<string, LiveMark> {
+  const n = r.revisions.length;
+  const now = marksSince(r, n - 1);
+  if (Object.keys(now).length || n === 0) return now;
+  return marksSince(r, n - 2);
+}
+/** What the highlights are measured from, for the "N fields changed since …" note. */
+export function liveBaseline(r: Pick<Request, 'spec' | 'specLog' | 'revisions'>): string {
+  const n = r.revisions.length;
+  const idx = n && !Object.keys(marksSince(r, n - 1)).length ? n - 2 : n - 1;
+  return idx >= 0 ? 'Rev ' + r.revisions[idx].n : 'the request was logged';
 }
 
 /** True when the latest revision is newer than the one this viewer last opened. */
