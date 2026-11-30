@@ -1,6 +1,6 @@
 /* Grouping request-models into customer requests, and the roll-up status shown on lists and the detail page. */
 import { STATUS } from './seed';
-import type { CustomerRequest, Request, Status } from './types';
+import type { CustomerRequest, Request, Status, Version } from './types';
 
 export interface RequestGroup {
   id: string;
@@ -44,4 +44,13 @@ export function groupRequests(list: Request[], groups: CustomerRequest[] = []): 
     const ms = models.slice().sort((a, b) => a.n - b.n);
     return { id, models: ms, ...rollupOf(ms), info };
   });
+}
+
+/** The total price to show on a request (Costing only): the latest version saved on this request-model, else the
+ *  model's last quote from an earlier request (marked `earlier`). */
+export function quoteOf(versions: Version[], r: Pick<Request, 'id' | 'model'>): { v: number; total: number; on: string; earlier: boolean; final: boolean } | null {
+  const pick = (l: Version[]) => l.slice().sort((a, b) => a.on.localeCompare(b.on) || a.v - b.v).pop();
+  const own = pick(versions.filter((v) => v.req === r.id));
+  const any = own ?? pick(versions.filter((v) => v.model === r.model));
+  return any ? { v: any.v, total: any.total, on: any.on, earlier: !own, final: !!any.final } : null;
 }

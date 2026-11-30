@@ -9,6 +9,7 @@ import { APPROVED_PARTS, refModelById, COMMODITIES, FEATURES, IDU_CHASSIS, COSTI
 import { CRITERION_KEYS, criterionLabel, findValue, usage, valueId } from '../../domain/criteria';
 import { customModel, defaultCode, defaultName, newModelSpec } from '../../domain/newModel';
 import { scoreModels } from '../../domain/similar';
+import { ACTIVITY_KINDS, buildActivity, filterActivity } from '../../domain/activity';
 import { isIsoDate } from '../../domain/timeline';
 import type { ApprovedSpec, BrandSummary, ChangePoint, Criteria, PartSlot, CustomerRequest, FeatureKey, FileMeta, LppMap, Milestone, Model, NewPart, Notification, OutboxMail, Person, PicSlot, Priority, Remark, Request, Scenario, SimilarHit, Spec, Version } from '../../domain/types';
 import { ApiError, type ApiClient, type SpecPatch, type UploadFile } from '../client';
@@ -153,7 +154,17 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
   const needStatus = (r: Request, ok: readonly string[], what: string) => {
     if (!ok.includes(r.status)) throw new ApiError(409, 'Cannot ' + what + ' while the request is ' + r.status);
   };
-  const out = (r: Request) => { const u = me(); return viewFor(r, u, DB.seen[u.id]?.[r.id]); };
+  const out = (r: Request) => { const u = me(); return viewFor(withShares(r, seesCosts(u.role)), u, DB.seen[u.id]?.[r.id]); };
+  /** Every role sees that a version of this model went to the customer, and which is the customer-approved final (no prices). */
+  const withShares = (r: Request, costs: boolean): Request => {
+    const vs = DB.versions.filter((v) => v.model === r.model);
+    const shared = vs.flatMap((v) => (v.shares ?? []).map((s) => ({ v: v.v, t: s.t, mailId: s.mailId, to: costs ? s.to : 'Customer' }))).sort((a, b) => a.t.localeCompare(b.t));
+    const fv = vs.find((v) => v.final);
+    const nr: Request = { ...r };
+    if (shared.length) nr.shared = shared; else delete nr.shared;
+    if (fv) nr.final = { v: fv.v, t: fv.final!.t, by: fv.final!.by, req: fv.req }; else delete nr.final;
+    return nr;
+  };
   /** Seeded models (with a BOM) and the ones R&D added, with any criteria edits applied. */
   const allModels = (): Model[] => [...MODELS.map((m) => (DB.modelCriteria[m.id] ? { ...m, criteria: DB.modelCriteria[m.id] } : m)), ...DB.customModels];
   const modelFind = (id: string): Model | undefined => allModels().find((m) => m.id === id);
@@ -791,11 +802,13 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         const m = modelFind(v.model)!;
         const t = quoteTemplate(m.brand, m.name, m.code, v.v, v.quarter, v.total, v.basis, u.name);
         v.status = 'SENT'; v.sentTo = to.join(', ');
+        const sentMail = { id: '' };
         const r = DB.requests.find((x) => x.id === v.req);
         if (r) { r.status = 'SENT'; r.hist.push({ t: nowStamp(), who: u.id, a: 'Sent customer sheet', n: 'v' + v.v + ' to ' + v.sentTo + (cc.length ? ' (cc ' + cc.join(', ') + ')' : '') }); }
         DB.mails.unshift({ t: nowStamp(), to: v.sentTo, ver: verId });
         DB.cpLibrary.forEach((x) => { if (x.rm === v.req) x.approved = true; });
-        mail({ kind: 'quote', costing: true, rm: v.req, to, cc, subject: t.subject, body: t.body, attachment: { name: 'BOM_Costing_' + m.code.replace(/[^A-Za-z0-9._-]+/g, '_') + '_v' + v.v + '_customer.xlsx', rows: 0 } });
+        sentMail.id = mail({ kind: 'quote', costing: true, rm: v.req, to, cc, subject: t.subject, body: t.body, attachment: { name: 'BOM_Costing_' + m.code.replace(/[^A-Za-z0-9._-]+/g, '_') + '_v' + v.v + '_customer.xlsx', rows: 0 } }).id;
+        v.shares = [...(v.shares ?? []), { t: nowStamp(), mailId: sentMail.id, to: v.sentTo }];
         if (r) notify([r.kam ?? ''], { kind: 'quote', title: 'Quote sent: ' + m.code, body: u.name + ' sent the quotation to ' + to.length + ' customer contact' + (to.length > 1 ? 's' : '') + '.', rm: r.id });
         audit(u.id, 'Emailed customer sheet v' + v.v + ' to ' + v.sentTo, v.req);
         return v;
@@ -1043,7 +1056,15 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         // Customer rows only: the internal costing summary never leaves for R&D or the KAM.
         return Object.fromEntries(Object.entries(specFor(m)).filter(([k]) => !INTERNAL.has(k))) as Spec;
       }, 160),
-    activity: () => notYet(),
+    activity: (f) =>
+      call('GET', '/api/activity', () => {
+        const u = allow('activity:read', 'Your role cannot see the activity log');
+        const costs = seesCosts(u.role);
+        const kinds = Array.isArray(f?.kinds) ? f!.kinds.filter((k) => ACTIVITY_KINDS.some((x) => x.k === k)) : undefined;
+        const date = (d: unknown) => (typeof d === 'string' && isIsoDate(d) ? d : undefined);
+        const list = buildActivity({ requests: DB.requests.map(out), groups: DB.groups.map(gOut), versions: costs ? DB.versions : [], model: (id) => modelFind(id), costs });
+        return filterActivity(list, { brand: typeof f?.brand === 'string' ? f.brand : undefined, model: typeof f?.model === 'string' ? f.model : undefined, from: date(f?.from), to: date(f?.to), kinds }).slice(0, 500);
+      }, 220),
     adjustments: () => notYet(), saveAdjustment: () => notYet(), cancelAdjustment: () => notYet(), markFinal: () => notYet(), reopen: () => notYet(),
 
     resetDemo: () =>

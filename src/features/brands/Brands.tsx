@@ -5,9 +5,14 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../api';
 import { BrandDot, Loaded, person } from '../../components/ui';
 import { fmt } from '../../domain/format';
-import { MODELS, STATUS } from '../../domain/seed';
-import type { ApprovedSpec, BrandSummary } from '../../domain/types';
-import { useUser } from '../../state/session';
+import { STATUS } from '../../domain/seed';
+import { findModel } from '../../domain/modelRegistry';
+import { pickedKeys } from '../../domain/similar';
+import { SimilarTable } from '../../components/SimilarTable';
+import { ActivityPanel } from '../../components/ActivityFeed';
+import { useUiState } from '../../state/uiMemory';
+import type { ApprovedSpec, BrandSummary, SimilarHit } from '../../domain/types';
+import { useSession, useUser } from '../../state/session';
 import { canRemark } from '../../domain/permissions';
 import { useLoad } from '../../state/useLoad';
 import { RemarksPanel, RevisionsPanel } from '../spec/SpecSide';
@@ -32,6 +37,7 @@ function BrandList({ brand }: { brand?: string }) {
             <h1>{b ? b.brand : 'Brands'}</h1>
             <p>{b ? 'Models for ' + b.brand + ' and how many approved specs each has. Open a model for its approved specs, revisions and remarks.' : 'Every customer brand, its models and their approved specs. Open a brand to see its models.'}</p>
           </div>{b ? <span className="chip">{b.approved} approved spec{b.approved === 1 ? '' : 's'}</span> : null}</div>
+          {b ? <RecentSimilar brand={b.brand} /> : null}
           {b ? (
             <div className="brand-grid">
               {b.models.map((m) => (
@@ -59,14 +65,37 @@ function BrandList({ brand }: { brand?: string }) {
   );
 }
 
+/** "Recently costed similar models": other models costed most recently that share this brand model's criteria. */
+function RecentSimilar({ brand }: { brand: string }) {
+  const { data } = useSession();
+  const mine = data.catalog.filter((m) => m.brand === brand);
+  const [pick, setPick] = useState(mine[0]?.id ?? '');
+  const [hits, setHits] = useState<SimilarHit[]>([]);
+  const m = mine.find((x) => x.id === pick);
+  const state = useLoad(async () => { setHits(m ? await api.similarModels(m.criteria, { exclude: m.id, costedOnly: true }) : []); }, [pick]);
+  if (!mine.length) return null;
+  const keys = pickedKeys(m?.criteria ?? {});
+  return (
+    <div className="panel" style={{ marginBottom: 16 }}><div className="panel-h"><h3>Recently costed similar models</h3>
+      <label className="sr-only" htmlFor="rs-pick">Compare with</label>
+      <select id="rs-pick" className="sel" style={{ maxWidth: 260 }} value={pick} onChange={(e) => setPick(e.target.value)}>{mine.map((x) => <option key={x.id} value={x.id}>Like {x.code}</option>)}</select></div>
+      <div className="panel-b"><p className="small sub" style={{ marginTop: 0 }}>Models of any brand that have a costing, scored on {m?.code}'s criteria (same scoring as "Find similar"), best match first.</p>
+        <Loaded state={state} text="Scoring models">{() => hits.length
+          ? <SimilarTable hits={hits} keys={keys} caption={'Costed models similar to ' + (m?.code ?? '')} linkTo={(h) => '/brands/' + encodeURIComponent(h.brand) + '/' + h.id} />
+          : <div className="empty">No costed model shares these criteria yet.</div>}</Loaded></div></div>
+  );
+}
+
 function ModelSpecs({ brand, modelId }: { brand: string; modelId: string }) {
   const u = useUser();
   const nav = useNavigate();
   const [specs, setSpecs] = useState<ApprovedSpec[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const state = useLoad(async () => { const s = await api.brandSpecs(modelId); setSpecs(s); setOpen((o) => o ?? s[0]?.rm ?? null); }, [modelId]);
-  const m = MODELS.find((x) => x.id === modelId);
+  const m = findModel(modelId);
   const costing = u.role === 'costing';
+  const [tab, setTab] = useUiState<'specs' | 'activity'>('brandTab', () => 'specs');
+  const latest = specs[0]?.request;
   return (
     <Loaded state={state} text="Loading approved specs">{() => (
       <>
@@ -74,8 +103,15 @@ function ModelSpecs({ brand, modelId }: { brand: string; modelId: string }) {
           <div className="crumbs"><Link to="/brands">Brands</Link> / <Link to={'/brands/' + encodeURIComponent(brand)}>{brand}</Link> / {m?.code ?? modelId}</div>
           <h1>{m?.name ?? modelId}</h1>
           <p>Approved specs for {m?.code}, newest first. Each one opens read-only in the spec sheet; revisions can be compared and remarks added.</p>
-        </div><span className="chip">{specs.length} approved</span></div>
-        {specs.length ? (
+        </div><div className="row-x"><span className="chip">{specs.length} approved</span>
+          {latest?.final ? <span className="chip final">Customer approved: v{latest.final.v}, {latest.final.t.slice(0, 10)}</span> : null}
+          {latest?.shared?.length ? <span className="chip share">Last shared {latest.shared[latest.shared.length - 1].t.slice(0, 10)}</span> : null}</div></div>
+        <div className="seg" role="tablist" aria-label="Model sections" style={{ marginBottom: 12 }}>
+          <button role="tab" id="bt-specs" aria-selected={tab === 'specs'} aria-controls="bp" className={tab === 'specs' ? 'on' : ''} onClick={() => setTab('specs')}>Approved specs</button>
+          <button role="tab" id="bt-act" aria-selected={tab === 'activity'} aria-controls="bp" className={tab === 'activity' ? 'on' : ''} onClick={() => setTab('activity')}>Activity</button>
+        </div>
+        <div id="bp" role="tabpanel" aria-labelledby={tab === 'specs' ? 'bt-specs' : 'bt-act'}>
+        {tab === 'activity' ? <ActivityPanel filter={{ model: modelId }} title={'Activity for ' + (m?.code ?? modelId)} /> : specs.length ? (
           <div className="grid" style={{ gap: 12 }}>
             {specs.map((s, i) => {
               const isOpen = open === s.rm;
@@ -109,6 +145,7 @@ function ModelSpecs({ brand, modelId }: { brand: string; modelId: string }) {
             })}
           </div>
         ) : <div className="empty">No approved specs for this model yet.</div>}
+        </div>
       </>
     )}</Loaded>
   );

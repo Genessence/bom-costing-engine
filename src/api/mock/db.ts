@@ -1,4 +1,5 @@
 /* In-memory mock database, persisted per browser. */
+import { quoteTemplate } from '../../domain/mail';
 import { modelInput, quote, specFor, specLabel } from '../../domain/engine';
 import {
   COMMODITIES, FEATURE_PRICES, MODELS, PEOPLE, SAMPLE_22K_TBD, SAP_LPP, SEED_REQUESTS, SEED_VERSIONS, SNAPS, STATUS, featureKey,
@@ -241,8 +242,18 @@ export function freshDB(): DB {
     const lpp = { ...SAP_LPP };
     const features = { ...FEATURE_PRICES };
     const r = quote(input, { snap, lpp, features });
-    return { id: 'VER-' + (1000 + i), ...v, snap, input, lpp, features, priceMode: 'lpp', total: r.total, material: r.material, sentTo: 'sourcing@' + m.brand.toLowerCase() + '.example' };
+    const sentTo = 'sourcing@' + m.brand.toLowerCase() + '.example';
+    return { id: 'VER-' + (1000 + i), ...v, snap, input, lpp, features, priceMode: 'lpp', total: r.total, material: r.material, sentTo,
+      ...(v.status === 'SENT' ? { shares: [{ t: v.on + ' 17:30', mailId: 'MAIL-V' + (1000 + i), to: sentTo }] } : {}) };
   });
+  // The quotation emails behind the seeded "shared with customer" versions, so the Outbox link opens them.
+  const quoteMails: OutboxMail[] = versions.filter((v) => v.shares).map((v) => {
+    const m = modelById(v.model);
+    const t = quoteTemplate(m.brand, m.name, m.code, v.v, v.quarter, v.total, v.basis, PEOPLE[v.by].name);
+    const rq = requests.find((r) => r.id === v.req);
+    return { id: v.shares![0].mailId!, t: v.shares![0].t, from: 'bom-costing@ambergroupindia.example', to: [v.sentTo!], cc: [], subject: t.subject, body: t.body, kind: 'quote' as const, costing: true, ...(rq ? { rm: rq.id } : {}),
+      attachment: { name: 'BOM_Costing_' + m.code.replace(/[^A-Za-z0-9._-]+/g, '_') + '_v' + v.v + '_customer.xlsx', rows: 0 } };
+  }).reverse();
   const timelines: Record<string, Milestone[]> = {};
   MODELS.forEach((m) => {
     const fromSheet = scheduleTimeline(m.id);
@@ -266,6 +277,7 @@ export function freshDB(): DB {
     ],
     outbox: [
       { id: 'MAIL-1', t: '2026-11-10 12:15', from: 'bom-costing@ambergroupindia.example', to: [emailOf('rahul')], cc: [emailOf('mahendra')], subject: 'REQ-2611-025 · VL-185V-5S: spec Rev 2 submitted', body: 'Sana Qureshi submitted Rev 2 of the VL-185V-5S spec.\n\nChanged since Rev 1:\n• Performance: ISEER: 5.1 → ' + (vl?.spec.iseer ?? '') + '\n• Condenser: FPI: 18 → ' + (vl?.spec.cdFpi ?? '') + '\n• Noise level: 42 → ' + (vl?.spec.noise ?? '') + '\n\nOpen in BOM Costing to review.', rm: 'REQ-2611-025-M2', kind: 'submit' },
+      ...quoteMails,
     ],
     // Everyone has already read the historical specs, so they carry no Changed badge.
     seen: Object.fromEntries(Object.keys(PEOPLE).map((pid) => [pid, Object.fromEntries(requests.filter((r) => HISTORY.some((h) => h[0] === r.group)).map((r) => [r.id, r.revisions.length]))])),

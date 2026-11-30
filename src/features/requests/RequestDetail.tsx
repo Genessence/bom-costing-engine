@@ -5,12 +5,15 @@ import { Avatar, BrandDot, busyLabel, Loaded, person, StatusPill } from '../../c
 import { specLabel, validateSpec } from '../../domain/engine';
 import { fmt } from '../../domain/format';
 import { canOpen, isHeadOf } from '../../domain/permissions';
-import { groupRequests, type RequestGroup } from '../../domain/requests';
+import { quoteOf, groupRequests, type RequestGroup } from '../../domain/requests';
 import { isChanged } from '../../domain/revisions';
 import { IDU_CHASSIS, ODU_CHASSIS, TEAMS } from '../../domain/seed';
 import type { CustomerRequest, Request } from '../../domain/types';
 import { downloadAttachment, sizeText } from '../../lib/files';
 import { AddModelsDrawer } from './AddModels';
+import { seesCosts } from '../../domain/permissions';
+import { ActivityPanel } from '../../components/ActivityFeed';
+import { useUiState } from '../../state/uiMemory';
 import { useSession, useUser } from '../../state/session';
 import { useToast } from '../../state/toasts';
 import { useLoad } from '../../state/useLoad';
@@ -22,7 +25,8 @@ const model = findModel;
 export function RequestDetail() {
   const { id = '' } = useParams();
   const { data, refresh } = useSession();
-  const state = useLoad(() => refresh('requests', 'groups', 'catalog'), [id]);
+  const costing = seesCosts(useUser().role);
+  const state = useLoad(() => (costing ? refresh('requests', 'groups', 'catalog', 'versions') : refresh('requests', 'groups', 'catalog')), [id]);
   return (
     <Loaded state={state} text="Opening request">{() => {
       // The route takes a request id (REQ-2611-025) or a request-model id (REQ-2611-025-M2).
@@ -160,6 +164,7 @@ function Detail({ x, multi }: { x: Request; multi: boolean }) {
   const toast = useToast();
   const nav = useNavigate();
   const m = model(x.model), role = u.role, me = u.id;
+  const [tab, setTab] = useUiState<'overview' | 'activity'>('rmTab', () => 'overview');
   const team = TEAMS.find((t) => t.head === x.lead);
   const mine = isHeadOf(u, x);
   const [eng, setEng] = useState(team?.members[0] ?? '');
@@ -258,6 +263,12 @@ function Detail({ x, multi }: { x: Request; multi: boolean }) {
     <>
       {multi ? <h2 className="rm-h">{m.name} <span className="small muted num">{x.id}</span></h2> : null}
       <Flow st={x.status} />
+      <div className="seg" role="tablist" aria-label={'Sections for ' + m.code} style={{ margin: '0 0 12px' }}>
+        <button role="tab" id={'dt-ov-' + x.id} aria-selected={tab === 'overview'} aria-controls={'dp-' + x.id} className={tab === 'overview' ? 'on' : ''} onClick={() => setTab('overview')}>Overview</button>
+        <button role="tab" id={'dt-act-' + x.id} aria-selected={tab === 'activity'} aria-controls={'dp-' + x.id} className={tab === 'activity' ? 'on' : ''} onClick={() => setTab('activity')}>Activity</button>
+      </div>
+      <div id={'dp-' + x.id} role="tabpanel" aria-labelledby={(tab === 'overview' ? 'dt-ov-' : 'dt-act-') + x.id}>
+      {tab === 'activity' ? <ActivityPanel filter={{ model: x.model }} title={'Activity for ' + m.code} /> : (
       <div className="grid g-main">
         <div className="grid" style={{ alignContent: 'start' }}>
           {action}
@@ -266,6 +277,12 @@ function Detail({ x, multi }: { x: Request; multi: boolean }) {
             <tr><td className="muted">Chassis</td><td>{IDU_CHASSIS[x.spec.iduCh]?.label ?? x.spec.iduCh}<br />{ODU_CHASSIS[x.spec.oduCh]?.label ?? x.spec.oduCh}</td><td className="muted">Capacity</td><td>{x.spec.model || m.k} · {x.spec.ton} · {x.spec.star} · ISEER {x.spec.iseer || '—'}</td></tr>
             <tr><td className="muted">Received</td><td>{x.received}, {x.via}</td><td className="muted">Reply due</td><td>{x.due}</td></tr>
             <tr><td className="muted">R&amp;D head</td><td>{x.lead ? <><Avatar id={x.lead} size={22} /> {person(x.lead).name}<div className="small muted">{team?.name} team</div></> : 'Not routed'}</td><td className="muted">R&amp;D engineer</td><td>{x.assignee ? <><Avatar id={x.assignee} size={22} /> {person(x.assignee).name}</> : '—'}</td></tr>
+            {seesCosts(role) ? (() => { const q = quoteOf(data.versions, x); return <tr><td className="muted">Total price <span className="chip warn">Costing only</span></td><td colSpan={3}>{q
+              ? <><b className="num">{fmt.inr(q.total)}</b> per set · v{q.v}, {q.on}{q.final ? ' · customer approved' : ''}{q.earlier ? <span className="small muted"> (last quote for this model, from an earlier request)</span> : null} <Link className="small" to={'/costing/' + x.id}>Open costing</Link></>
+              : <span className="muted small">Not costed yet</span>}</td></tr>; })() : null}
+            {x.shared?.length || x.final ? <tr><td className="muted">Shared with customer</td><td>{x.shared?.length ? x.shared.slice().reverse().map((sh) => (
+              <div key={sh.t + sh.v}><span className="chip share">v{sh.v} shared {sh.t.slice(0, 10)}</span> {sh.mailId ? <Link className="small" to={'/outbox?mail=' + sh.mailId}>Outbox</Link> : null}</div>)) : '—'}</td>
+              <td className="muted">Customer approved</td><td>{x.final ? <span className="chip final">v{x.final.v} final, {x.final.t.slice(0, 10)}</span> : <span className="muted small">Not yet</span>}</td></tr> : null}
           </tbody></table></div></div>
           {x.specLog.length ? (
             <div className="panel"><div className="panel-h"><h3>Spec change log</h3><span className="chip">{x.specLog.length} edits</span></div><div className="panel-b" style={{ overflowX: 'auto' }}>
@@ -281,6 +298,7 @@ function Detail({ x, multi }: { x: Request; multi: boolean }) {
             <li key={i}><span className="b"></span><div><b>{h.a}</b></div><div className="small"><Avatar id={h.who} size={18} /> {person(h.who).name}{h.n ? ', ' + h.n : ''}</div><div className="w">{h.t}</div></li>
           ))}
         </ul></div></div>
+      </div>)}
       </div>
     </>
   );

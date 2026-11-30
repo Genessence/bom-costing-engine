@@ -292,3 +292,69 @@ describe('spec-change email to Costing', () => {
     expect((await api.notifications()).some((n) => n.kind === 'submit' && n.rm === id)).toBe(true);
   });
 });
+
+describe('activity', () => {
+  it('lists revisions, approvals, costing versions, shares and remarks with date, person and link; filterable', async () => {
+    const api = mk();
+    await api.login('vivek');
+    const all = await api.activity();
+    const kinds = new Set(all.map((e) => e.kind));
+    ['request', 'revision', 'approval', 'costing', 'share', 'remark'].forEach((k) => expect(kinds, k).toContain(k));
+    all.forEach((e) => { expect(e.t).toMatch(/^\d{4}-\d{2}-\d{2}/); expect(e.link).toMatch(/^\//); });
+    expect([...all].sort((a, b) => b.t.localeCompare(a.t)).map((e) => e.t)).toEqual(all.map((e) => e.t)); // newest first
+    const dk = await api.activity({ model: 'M-DK18' });
+    expect(dk.length).toBeGreaterThan(3);
+    expect(dk.every((e) => e.model === 'M-DK18' || e.model === '')).toBe(true);
+    const shares = await api.activity({ brand: 'Daikin', kinds: ['share'] });
+    expect(shares.length).toBe(3);
+    expect(shares.every((e) => e.brand === 'Daikin' && e.kind === 'share' && e.link.startsWith('/outbox?mail='))).toBe(true);
+    const outbox = await api.outbox();
+    shares.forEach((e) => expect(outbox.some((m) => m.id === e.mailId)).toBe(true));
+    const range = await api.activity({ from: '2026-07-01', to: '2026-07-31' });
+    expect(range.every((e) => e.t >= '2026-07-01' && e.t <= '2026-07-31 99')).toBe(true);
+    expect(range.some((e) => e.kind === 'costing' && e.modelCode === 'DK-FTKM18-5S')).toBe(true);
+    expect(all.find((e) => e.kind === 'costing')!.detail).toMatch(/₹/); // Costing sees the amounts
+  });
+
+  it('the KAM and R&D get activity without prices, costing versions or Costing-only remarks', async () => {
+    const api = mk();
+    for (const who of ['rahul', 'ritika', 'navdeep']) {
+      await api.login(who);
+      const list = await api.activity();
+      const raw = JSON.stringify(list);
+      expect(raw).not.toMatch(/₹|per set|sourcing@/);
+      expect(list.some((e) => e.kind === 'costing')).toBe(false);
+      expect(list.filter((e) => e.kind === 'share').length).toBeGreaterThan(3); // they see that it was shared, and when
+    }
+    await api.login('admin');
+    expect((await api.activity()).length).toBeGreaterThan(0);
+  });
+
+  it('every role sees "Shared with customer" on the request without prices or addresses', async () => {
+    const api = mk();
+    await api.login('rahul');
+    const r = (await api.requests()).find((x) => x.id === 'REQ-2611-014-M1')!;
+    expect(r.shared?.map((s) => s.v)).toEqual([1, 2, 3]);
+    expect(r.shared!.every((s) => s.to === 'Customer')).toBe(true);
+    await api.login('vivek');
+    const c = (await api.requests()).find((x) => x.id === 'REQ-2611-014-M1')!;
+    expect(c.shared![2].to).toMatch(/@daikin/);
+  });
+});
+
+describe('total price on the request', () => {
+  it('quoteOf: this request\'s latest version, else the model\'s last quote (marked earlier)', async () => {
+    const { quoteOf } = await import('../../domain/requests');
+    const db = freshDB();
+    expect(quoteOf(db.versions, { id: 'REQ-2611-014-M1', model: 'M-DK18' })).toMatchObject({ v: 3, earlier: false });
+    expect(quoteOf(db.versions, { id: 'REQ-X-M1', model: 'M-VL18' })).toMatchObject({ v: 3, earlier: true });
+    expect(quoteOf(db.versions, { id: 'REQ-X-M1', model: 'M-HT99' })).toBeNull();
+  });
+  it('versions (and so totals) never reach the KAM or R&D', async () => {
+    const api = mk();
+    for (const who of ['rahul', 'ritika', 'navdeep']) {
+      await api.login(who);
+      await expect(api.versions()).rejects.toMatchObject({ status: 403 });
+    }
+  });
+});

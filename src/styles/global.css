@@ -598,3 +598,18 @@ body:has(.scrim) .api-pill{right:auto;left:18px}
 .finder{border:1px solid var(--line);border-radius:var(--r);padding:12px;margin-bottom:14px;background:var(--paper-2)}
 .finder h4{margin:0 0 8px;font-size:14px}
 .ref-t{color:var(--pine-3)}
+/* Activity */
+.act-list{list-style:none;margin:0;padding:0}
+.act{display:grid;grid-template-columns:118px 150px 1fr auto;gap:10px;align-items:start;padding:9px 0;border-bottom:1px solid var(--line)}
+.act:last-child{border-bottom:0}
+.act-k{justify-self:start;white-space:nowrap}
+.act-who{white-space:nowrap}
+.act-d{margin-top:2px;overflow-wrap:anywhere}
+.k-share{background:#E3EEF7;color:#1F4E79}.k-final{background:var(--mint-wash);color:var(--pine)}.k-reopen{background:#FBE7EF;color:#8A2350}.k-costing{background:#F6EEDF;color:#7A5418}.k-return{background:#FBEAE6;color:#8A3A22}
+.act-filters{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;align-items:end}
+.act-kinds{grid-column:1/-1;border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:6px}
+.act-kinds legend{margin-bottom:6px}
+.chip-btn{border:1px solid var(--line);background:var(--paper);border-radius:999px;padding:4px 10px;font-size:12px;color:var(--ink)}
+.chip-btn.on{background:var(--pine);border-color:var(--pine);color:#fff}
+@media (max-width:720px){.act{grid-template-columns:1fr;gap:4px}}
+.chip.share{background:#E3EEF7;color:#1F4E79}.chip.final{background:var(--pine);color:#fff}

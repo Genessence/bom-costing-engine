@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Avatar, BrandDot, Loaded, StatusPill } from '../../components/ui';
-import { queueFor, queueForGroup } from '../../domain/permissions';
-import { groupRequests } from '../../domain/requests';
+import { queueFor, queueForGroup, seesCosts } from '../../domain/permissions';
+import { fmt } from '../../domain/format';
+import type { Version } from '../../domain/types';
+import { groupRequests, quoteOf, type RequestGroup } from '../../domain/requests';
 import { isChanged } from '../../domain/revisions';
 
 import { useSession, useUser } from '../../state/session';
@@ -20,7 +22,8 @@ export function RequestList() {
   const nav = useNavigate();
   const [f, setF] = useUiState<Filter>('reqFilter', () => 'all');
   const [drawer, setDrawer] = useState(false);
-  const state = useLoad(() => refresh('requests', 'groups'), []);
+  const costs = seesCosts(useUser().role);
+  const state = useLoad(() => (costs ? refresh('requests', 'groups', 'versions') : refresh('requests', 'groups')), []);
   const canLog = ['kam', 'costing', 'lead'].includes(u.role);
 
   return (
@@ -43,7 +46,7 @@ export function RequestList() {
             <span className="spacer"></span><span className="small muted">{list.length} of {groups.length}</span>
           </div>
           <div className="panel"><div className="panel-b" style={{ paddingTop: 6, overflowX: 'auto' }}>
-            <table className="tbl"><thead><tr><th>Request</th><th>Models</th><th>Received</th><th>R&amp;D head</th><th>R&amp;D</th><th>Status</th><th className="r">Due</th></tr></thead><tbody>
+            <table className="tbl"><thead><tr><th>Request</th><th>Models</th><th>Received</th><th>R&amp;D head</th><th>R&amp;D</th><th>Status</th>{costs ? <th className="r">Total price</th> : null}<th className="r">Due</th></tr></thead><tbody>
               {list.map((g) => { const x = g.models[0], gi = g.info, brand = gi?.brand ?? model(x.model).brand;
                 const eng = [...new Set([gi?.assignee, ...g.models.map((r) => r.assignee)].filter(Boolean))] as string[];
                 const lead = gi?.lead ?? x?.lead, pri = gi?.priority ?? x.priority, due = gi?.due ?? x.due, received = gi?.received ?? x.received; return (
@@ -54,6 +57,7 @@ export function RequestList() {
                   <td>{lead ? <Avatar id={lead} size={24} /> : <span className="muted small">Unrouted</span>}</td>
                   <td>{eng.length ? eng.map((e) => <Avatar key={e} id={e} size={24} />) : <span className="muted small">—</span>}</td>
                   <td>{g.total > 1 ? <><span className={'chip ' + (g.approved === g.total ? 'mint' : '')}>{g.rollup}</span><div style={{ marginTop: 4 }}><StatusPill s={g.status} /></div></> : <StatusPill s={x?.status ?? g.status} />}</td>
+                  {costs ? <td className="r"><QuoteCell g={g} versions={data.versions} /></td> : null}
                   <td className="r small">{due}</td>
                 </tr>); })}
             </tbody></table>
@@ -63,4 +67,14 @@ export function RequestList() {
       );
     }}</Loaded>
   );
+}
+
+/** Total price per set at a glance (Costing only; the API never sends versions to other roles). */
+function QuoteCell({ g, versions }: { g: RequestGroup; versions: Version[] }) {
+  const qs = g.models.map((r) => ({ r, q: quoteOf(versions, r) })).filter((x) => x.q);
+  if (!qs.length) return <span className="muted small">Not costed</span>;
+  return <>{qs.map(({ r, q }) => (
+    <div key={r.id} className="num" title={(q!.earlier ? 'Last quote for this model, from an earlier request' : 'Saved on this request') + ', ' + q!.on}>
+      {g.models.length > 1 ? <span className="small muted">M{r.n} </span> : null}<b>{fmt.inr(q!.total)}</b>
+      <div className="small muted">v{q!.v}{q!.final ? ' · final' : ''}{q!.earlier ? ' · earlier quote' : ''}</div></div>))}</>;
 }
