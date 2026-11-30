@@ -6,7 +6,7 @@ import type { Request } from './types';
 
 export interface ChangeEvent { t: string; who: string; kind: 'status' | 'revision' | 'edit' | 'remark'; title: string; detail: string[]; key?: string }
 
-const label = (k: string) => (k === 'changes' ? 'Change Point List' : k === 'parts' ? 'New Part List' : k === 'baseModel' ? 'Base model' : specLabel(k));
+const label = (k: string) => (k === 'changes' ? 'Change Point List' : k === 'parts' ? 'New Part List' : k === 'baseModel' ? 'Reference model' : specLabel(k));
 
 export function whatChanged(r: Pick<Request, 'hist' | 'revisions' | 'specLog' | 'remarks'>): ChangeEvent[] {
   const ev: ChangeEvent[] = [];

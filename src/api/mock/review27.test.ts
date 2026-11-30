@@ -5,8 +5,29 @@ import { describe, expect, it } from 'vitest';
 import { createMockClient } from './mockClient';
 import { freshDB } from './db';
 import { CRITERION_KEYS, labelOf, optionsFor, valueId } from '../../domain/criteria';
-import { MODELS } from '../../domain/seed';
+import { FEATURE_PRICES, MODELS } from '../../domain/seed';
 import { scoreModels } from '../../domain/similar';
+
+import { prefillSpec } from '../../domain/prefill';
+import { validateSpec } from '../../domain/engine';
+import type { Request } from '../../domain/types';
+
+/** Save a version at the server's own total (the 409 tells us the figure). */
+export async function saveAtServerTotal(api: ReturnType<typeof mk>, rm: string, extra: Record<string, unknown> = {}) {
+  const snap = freshDB().manual;
+  const cur = (await api.requests()).find((x) => x.id === rm)!;
+  const payload = { input: { spec: cur.spec, changes: cur.changes, parts: cur.parts }, snap, lpp: {}, features: FEATURE_PRICES, priceMode: 'lpp' as const, material: 1, source: 'AICM' as const, basis: 'Q3-2026', note: '', ...extra };
+  const err = await api.saveVersion(rm, { ...payload, total: 1 }).then(() => null, (e: Error) => e);
+  const total = Number(/₹([\d,]+)/.exec(err?.message ?? '')?.[1].replace(/,/g, ''));
+  expect(total).toBeGreaterThan(0);
+  return api.saveVersion(rm, { ...payload, total });
+}
+/** R&D fills an added model with a reference's customer rows, without marking them as prefilled. */
+async function fillLike(api: ReturnType<typeof mk>, rm: string, modelId: string) {
+  const ref = await api.referenceSpec(modelId);
+  const { baseModel: _b, model: _m, capHL: _c, ...fields } = ref; // eslint-disable-line @typescript-eslint/no-unused-vars
+  return api.saveSpec(rm, { fields });
+}
 
 const mk = () => createMockClient({ db: freshDB(), persist: false, latency: () => 0 });
 
@@ -116,5 +137,62 @@ describe('find similar existing model', () => {
     const made = await api.addModels('REQ-2611-026', [{ criteria: {}, ref: 'M-DK18' }, { criteria: {}, ref: 'M-CBU18K5S' }]);
     expect(made.map((r) => r.spec.baseModel)).toEqual(['M-DK18', 'M-CBU18K5S']);
     expect(new Set(made.map((r) => r.model)).size).toBe(2);
+  });
+});
+
+describe('reference model optional, prefill from a reference', () => {
+  it('a brand-new model with no reference can be submitted, approved and costed (from the chassis BOM)', async () => {
+    const api = mk();
+    await api.login('ritika');
+    const [r] = await api.addModels('REQ-2611-026', [{ criteria: { capacity: valueId('capacity', '18K') } }]);
+    expect(r.spec.baseModel).toBe('');
+    const filled = await fillLike(api, r.id, 'M-DK18');
+    expect(filled.spec.baseModel).toBe('');
+    expect(validateSpec(filled.spec, filled.tbd).blockers).toEqual([]);
+    expect((await api.submitSpec(r.id)).status).toBe('SUBMITTED');
+    await api.login('navdeep');
+    expect((await api.decide(r.id, true, '')).status).toBe('APPROVED');
+    await api.login('vivek');
+    await api.startCosting(r.id, 'AICM');
+    const v = await saveAtServerTotal(api, r.id);
+    expect(v).toMatchObject({ v: 1, model: r.model });
+    expect(v.total).toBeGreaterThan(10000);
+  });
+
+  it('prefill copies values, marks them "From reference", and does not overwrite without confirmation', async () => {
+    const api = mk();
+    await api.login('ritika');
+    const [r] = await api.addModels('REQ-2611-026', [{ criteria: {}, ref: 'M-DK18' }]);
+    await api.saveSpec(r.id, { fields: { iseer: '9.9' } }); // the engineer's own value
+    const ref = await api.referenceSpec('M-DK18');
+    expect(Object.keys(ref).some((k) => /^i[A-Z]/.test(k) && !['iseer'].includes(k))).toBe(false); // no internal rows
+    // Pure plan: blanks filled, the filled cell is a conflict and left alone.
+    const plan = prefillSpec((await api.requests()).find((x) => x.id === r.id)!.spec, ref);
+    expect(plan.conflicts).toContain('iseer');
+    expect(plan.fields.iseer).toBeUndefined();
+    expect(plan.filled.length).toBeGreaterThan(40);
+    // The server refuses to overwrite without the confirmation…
+    const forced = prefillSpec((await api.requests()).find((x) => x.id === r.id)!.spec, ref, true);
+    await expect(api.saveSpec(r.id, { fields: forced.fields, prefill: { from: 'M-DK18', keys: forced.filled } })).rejects.toMatchObject({ status: 409 });
+    // …and refuses values that aren't the reference's.
+    await expect(api.saveSpec(r.id, { fields: { ...plan.fields, cdRows: '99' }, prefill: { from: 'M-DK18', keys: [...plan.filled, 'cdRows'] } })).rejects.toMatchObject({ status: 400 });
+    let s: Request = await api.saveSpec(r.id, { fields: plan.fields, prefill: { from: 'M-DK18', keys: plan.filled } });
+    expect(s.spec.iseer).toBe('9.9');
+    expect(s.prefill?.iseer).toBeUndefined();
+    expect(s.prefill?.cdRows).toBe('M-DK18');
+    expect(Object.keys(s.prefill ?? {})).toHaveLength(plan.filled.length);
+    // Editing a prefilled cell clears its mark; confirming overwrites the conflict.
+    s = await api.saveSpec(r.id, { fields: { cdRows: '3' } });
+    expect(s.prefill?.cdRows).toBeUndefined();
+    s = await api.saveSpec(r.id, { fields: { iseer: ref.iseer }, prefill: { from: 'M-DK18', keys: ['iseer'], overwrite: true } });
+    expect(s.spec.iseer).toBe(ref.iseer);
+    expect(s.prefill?.iseer).toBe('M-DK18');
+    // Change points are worked out against the reference as before.
+    expect(s.spec.baseModel).toBe('M-DK18');
+  });
+
+  it('the reference is no longer a completeness blocker', () => {
+    const spec = { ...MODELS[0].criteria }; // anything with baseModel blank
+    expect(validateSpec({ ...spec, baseModel: '' }, {}).requiredBlank).not.toContain('baseModel');
   });
 });

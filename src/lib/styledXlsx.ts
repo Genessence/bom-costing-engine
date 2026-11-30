@@ -9,7 +9,7 @@
 import { zipSync, strToU8 } from 'fflate';
 import { toSheet as cellText } from '../domain/amberXlsx';
 import { listBlocks, parseMerge, ref, rowMap, type Layout, type Merge, type XlStyle } from '../domain/amber/layout';
-import { BASE_MODELS } from '../domain/seed';
+import { refModelById } from '../domain/seed';
 import type { ChangePoint, NewPart, PicSlot, Spec } from '../domain/types';
 
 export interface StyledExportInput {
@@ -116,7 +116,7 @@ export function buildStyledXlsx(inp: StyledExportInput): Uint8Array {
       const info = c === 5 ? rm.get(src) : undefined;
       let v: string | number = cell.v ?? '';
       if (info) {
-        if (info.mode === 'base') v = BASE_MODELS.find((b) => b.id === inp.spec.baseModel)?.code ?? '';
+        if (info.mode === 'base') v = refModelById(inp.spec.baseModel)?.code ?? '';
         else { const k = info.keys.find((q) => q !== 'evWall' && q !== 'cdWall') ?? info.keys[0]; const t = cellText(k, inp.spec); v = t == null ? '' : typeof t === 'number' ? t : String(t); }
       }
       // Keep a formula only while it and every row it points at stay where they were.

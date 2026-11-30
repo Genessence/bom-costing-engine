@@ -176,7 +176,7 @@ describe('validation and completeness', () => {
   });
   it('blocks approval while required fields are blank or a TBD has no owner', () => {
     expect(v.canApprove).toBe(false);
-    expect(v.requiredBlank).toEqual(expect.arrayContaining(['cdWall', 'baseModel']));
+    expect(v.requiredBlank).toEqual(['cdWall']); // the reference model is optional since the 27 Nov review
     expect(v.tbdNoOwner).toEqual(['rfCharge']);
   });
   it('half load and reverse valve rules', () => {

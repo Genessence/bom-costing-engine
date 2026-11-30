@@ -4,7 +4,7 @@
          + new parts + "With cost impact" feature adders, then overheads, contingency and margin. */
 import { autoCostingSpecs } from './costingSpecs';
 import {
-  APPROVED_PARTS, BASE_MODELS, COMMODITIES, FEATURES, IDU_CHASSIS, IDU_LINES, MODELS, NO_COST_FEATURES, ODU_CHASSIS,
+  APPROVED_PARTS, COMMODITIES, FEATURES, IDU_CHASSIS, IDU_LINES, MODELS, NO_COST_FEATURES, ODU_CHASSIS,
   ODU_LINES, OVERHEADS, SAMPLE_22K_SPEC, SPEC_TEMPLATE, featureKey, tonLabel,
 } from './seed';
 import type {
@@ -351,9 +351,9 @@ export function specFor(model: Model): Spec {
   };
   return { ...spec, ...internalSummary(spec) };
 }
-/** Base model spec for a spec, or the spec itself when no base model is picked. */
+/** Reference model spec for a spec, or the spec itself when none is picked (costing then starts from the chassis BOM). */
 export function baseSpecOf(spec: Spec): { id: string | null; spec: Spec } {
-  const m = spec.baseModel ? BASE_MODELS.find((x) => x.id === spec.baseModel) : undefined;
+  const m = spec.baseModel ? MODELS.find((x) => x.id === spec.baseModel) : undefined;
   return m ? { id: m.id, spec: specFor(m) } : { id: null, spec };
 }
 

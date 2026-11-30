@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { prefillSpec } from '../../domain/prefill';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../../api';
 import { busyLabel, Loaded, person, StatusPill } from '../../components/ui';
@@ -14,7 +15,7 @@ import {
 } from '../../domain/engine';
 import { fmt } from '../../domain/format';
 import { canEditSpec, canRecheck, canRemark, seesCosts } from '../../domain/permissions';
-import { BASE_MODELS, ENGINEERS, PART_SLOT_NAME, PEOPLE, ROLES, SPEC_TEMPLATE } from '../../domain/seed';
+import { REF_MODELS, refModelById, ENGINEERS, PART_SLOT_NAME, PEOPLE, ROLES, SPEC_TEMPLATE } from '../../domain/seed';
 import type { ApprovedPart, ChangePoint, NewPart, Request, Spec, SpecSectionDef, TbdMeta } from '../../domain/types';
 import { readAmberFile } from '../../lib/xlsxIo';
 import { downloadStyledXlsx } from '../../lib/styledXlsx';
@@ -70,7 +71,8 @@ function Sheet({ x }: { x: Request }) {
   const [parts, setParts] = useState<NewPart[] | null>(null);
   const [tbd, setTbd] = useState<Record<string, TbdMeta | null>>({});
   const [internal, setInternal] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState<'save' | 'submit' | 'import' | 'export' | 'internal' | null>(null);
+  const [busy, setBusy] = useState<'save' | 'submit' | 'import' | 'export' | 'internal' | 'prefill' | null>(null);
+  const [pfAsk, setPfAsk] = useState<{ ref: string; conflicts: string[]; blanks: number } | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -164,6 +166,29 @@ function Sheet({ x }: { x: Request }) {
       await refresh('requests', 'audit');
       toast(n + ' change' + (n > 1 ? 's' : '') + ' saved and logged');
       resetDrafts();
+    } catch (e) { toast((e as Error).message, true); }
+    setBusy(null);
+  };
+  /** "Fill spec from this model": blanks are filled; filled cells that differ are only replaced after confirmation. */
+  const prefill = async (overwrite: boolean | null) => {
+    const ref = spec.baseModel;
+    const rm = refModelById(ref);
+    if (!rm) return;
+    setBusy('prefill');
+    try {
+      const plan = prefillSpec(spec, await api.referenceSpec(rm.id), overwrite === true);
+      if (overwrite === false && plan.conflicts.length) {
+        setPfAsk({ ref: rm.id, conflicts: plan.conflicts, blanks: plan.filled.length });
+        setBusy(null);
+        return;
+      }
+      setPfAsk(null);
+      if (!plan.filled.length) { toast('Nothing to copy: the spec already has ' + rm.code + '\'s values' + (plan.conflicts.length ? ' or your own' : '')); setBusy(null); return; }
+      const out = patchOut();
+      await api.saveSpec(x.id, { ...out, fields: { ...(out.fields ?? {}), ...plan.fields }, prefill: { from: rm.id, keys: plan.filled, overwrite: overwrite === true } });
+      await refresh('requests', 'audit');
+      resetDrafts();
+      toast(plan.filled.length + ' field' + (plan.filled.length > 1 ? 's' : '') + ' filled from ' + rm.code + ' and saved. Each is marked "From reference" until you change it.');
     } catch (e) { toast((e as Error).message, true); }
     setBusy(null);
   };
@@ -271,6 +296,16 @@ function Sheet({ x }: { x: Request }) {
           </div>
         </div>
       ) : null}
+      {pfAsk ? (
+        <div className="note warn-note" role="alert" style={{ marginBottom: 12 }}>
+          <b>{pfAsk.conflicts.length} field{pfAsk.conflicts.length > 1 ? 's are' : ' is'} already filled with a different value.</b> {pfAsk.conflicts.slice(0, 8).map(specLabel).join(', ')}{pfAsk.conflicts.length > 8 ? ' and ' + (pfAsk.conflicts.length - 8) + ' more' : ''}. Overwrite them with {refModelById(pfAsk.ref)?.code}'s values?
+          <div className="row-x" style={{ marginTop: 8, flexWrap: 'wrap' }}>
+            <button className="btn sm primary" onClick={() => void prefill(true)} disabled={!!busy}>Overwrite {pfAsk.conflicts.length} and fill {pfAsk.blanks} blank</button>
+            <button className="btn sm" onClick={() => void prefill(null)} disabled={!!busy || !pfAsk.blanks}>Fill the {pfAsk.blanks} blank field{pfAsk.blanks === 1 ? '' : 's'} only</button>
+            <button className="btn sm ghost" onClick={() => setPfAsk(null)}>Cancel</button>
+          </div>
+        </div>
+      ) : null}
       {dirty ? <div className="unsaved-bar" role="status"><span><b>{n + nInternal}</b> unsaved change{n + nInternal > 1 ? 's' : ''}</span>
         {n ? <button className="btn sm primary" onClick={save} disabled={!!busy}>Save</button> : null}
         {nInternal ? <button className="btn sm primary" onClick={saveInternal} disabled={!!busy}>Save summary</button> : null}
@@ -293,7 +328,7 @@ function Sheet({ x }: { x: Request }) {
               return (
                 <section key={b.id} className="sf-block sf-wide" aria-labelledby={'sfh-' + b.id}>
                   <div className="sf-cat"><h3 id={'sfh-' + b.id}>{b.title}</h3><span className="chip">Not on the customer sheet</span></div>
-                  <div className="sf-fields"><BaseSection sec={sec} spec={spec} editable={editable} costs={costs} draft={draft} edit={edit} bare
+                  <div className="sf-fields"><BaseSection sec={sec} spec={spec} editable={editable} costs={costs} draft={draft} edit={edit} bare selfModel={x.model} onPrefill={() => void prefill(false)} prefilling={busy === 'prefill'}
                     rows={live.changeRows} partRows={live.partRows} changes={curChanges} parts={curParts} setChanges={setChanges} setParts={setParts} onRecheck={parts || !canRecheck(u, x) ? undefined : () => void recheck()} checking={checking} /></div>
                 </section>
               );
@@ -323,7 +358,7 @@ function Sheet({ x }: { x: Request }) {
                     return (
                       <FieldRow key={def.k} def={def} label={f.label} group={b.title} value={val} readOnly={ro || hidden} changed={changed} hidden={hidden} onClear={editable && hidden ? () => edit(def.k, '') : undefined}
                         warn={check.warnings.find((w) => w.k === def.k)?.msg} missingPart={def.kind === 'part' && !val} mark={marks[def.k]} selected={selKey === def.k}
-                        tbd={tbdNow[def.k]} parts={data.parts} editable={editable}
+                        tbd={tbdNow[def.k]} parts={data.parts} editable={editable} fromRef={x.prefill?.[def.k] && !(def.k in draft) ? refModelById(x.prefill[def.k])?.code ?? x.prefill[def.k] : undefined}
                         onChange={(v) => {
                           if (isInternal) { setInternalKey(def.k, v); return; }
                           if (def.kind === 'part' && def.slot) { editMany({ [def.k]: v, ...partFill(def.slot, v) }); return; }
@@ -394,7 +429,7 @@ function CheckItem({ k, msg, sev, onJump }: { k: string; msg: string; sev: 'warn
 
 function FieldRow(p: {
   def: SpecRowDef; label: string; group: string; mark?: CellMark; selected?: boolean; value: string; readOnly: boolean; changed: boolean; warn?: string; missingPart: boolean; hidden?: boolean; onClear?(): void;
-  tbd?: TbdMeta; parts: ApprovedPart[]; editable: boolean;
+  tbd?: TbdMeta; parts: ApprovedPart[]; editable: boolean; fromRef?: string;
   onChange(v: string): void; onTbd(m: TbdMeta | null): void;
 }) {
   const { def, value } = p;
@@ -402,7 +437,7 @@ function FieldRow(p: {
   const cls = [p.changed ? 'changed' : '', p.warn ? 'warned' : ''].join(' ').trim();
   const opts = def.options ?? [];
   const live = p.mark?.from != null || p.mark?.to != null;
-  const desc = [p.warn ? id + '-w' : '', p.missingPart ? id + '-m' : '', p.hidden ? id + '-h' : '', live || p.mark?.remarks ? id + '-l' : ''].filter(Boolean).join(' ') || undefined;
+  const desc = [p.warn ? id + '-w' : '', p.missingPart ? id + '-m' : '', p.hidden ? id + '-h' : '', live || p.mark?.remarks ? id + '-l' : '', p.fromRef ? id + '-r' : ''].filter(Boolean).join(' ') || undefined;
   const req = def.required || undefined;
   let input: JSX.Element;
   if (def.kind === 'part') {
@@ -436,6 +471,7 @@ function FieldRow(p: {
         {p.missingPart ? <span className="small warn-t" id={id + '-m'}>Cost estimated, part code missing</span> : null}
         {p.hidden ? <span className="small warn-t" id={id + '-h'}>Doesn't apply to this model type {p.onClear ? <button className="linkish" onClick={p.onClear}>Clear<span className="sr-only"> {def.label}</span></button> : null}</span> : null}
         {live || p.mark?.remarks ? <span className="small live-t" id={id + '-l'}>{live ? `Changed from ${p.mark!.from || 'blank'} by ${p.mark!.who ?? 'R&D'}${p.mark!.t ? ', ' + p.mark!.t : ''}` : ''}{live && p.mark?.remarks ? ' · ' : ''}{p.mark?.remarks ? '📌 ' + p.mark.remarks + ' remark' + (p.mark.remarks > 1 ? 's' : '') : ''}</span> : null}
+        {p.fromRef ? <span className="small ref-t" id={id + '-r'}>From reference: {p.fromRef}</span> : null}
         {showTbd ? <TbdControls k={def.k} meta={p.tbd} editable={p.editable} onTbd={p.onTbd} /> : null}
       </div>
       <span className={'x small ' + (def.sec.internal ? '' : 'muted')}>{def.sec.internal ? 'Internal only' : def.kind === 'computed' ? 'Calculated' : ''}</span>
@@ -461,25 +497,28 @@ function TbdControls({ k, meta, editable, onTbd }: { k: string; meta?: TbdMeta; 
 }
 
 function BaseSection(p: {
-  sec: SpecSectionDef; spec: Spec; editable: boolean; costs: boolean; draft: Record<string, string>; edit(k: string, v: string): void;
+  sec: SpecSectionDef; spec: Spec; editable: boolean; costs: boolean; draft: Record<string, string>; edit(k: string, v: string): void; onPrefill?(): void; prefilling?: boolean; selfModel?: string;
   rows: ReturnType<typeof quote>['changeRows']; partRows: ReturnType<typeof quote>['partRows'];
   changes: ChangePoint[]; parts: NewPart[]; setChanges(c: ChangePoint[]): void; setParts(p: NewPart[]): void; onRecheck?(): void; checking?: boolean; bare?: boolean;
 }) {
   const { spec, editable, costs } = p;
-  const base = BASE_MODELS.find((b) => b.id === spec.baseModel);
+  const base = refModelById(spec.baseModel);
   return (
     <div className="spec-sec">
       {p.bare ? null : <h4>{p.sec.title} <span className="chip">Not on the customer sheet</span></h4>}
       <div className="spec-row">
-        <label htmlFor="spec-baseModel">Base Model (for reference)<span className="req" aria-hidden="true"> *</span><span className="sr-only"> (required)</span></label>
+        <label htmlFor="spec-baseModel">Reference model <span className="muted">(optional)</span></label>
         <div className="cell-stack">
           {editable
             ? <select id="spec-baseModel" className={'sel ' + ('baseModel' in p.draft ? 'changed' : '')} value={spec.baseModel ?? ''} onChange={(e) => p.edit('baseModel', e.target.value)}>
-                <option value="">Pick an Amber CBU base model</option>
-                {BASE_MODELS.map((b) => <option key={b.id} value={b.id}>{b.code}: {b.k} {b.star}S, {b.idu} + {b.odu}</option>)}
+                <option value="">No reference (new model)</option>
+                {REF_MODELS.filter((b) => b.id !== p.selfModel).map((b) => <option key={b.id} value={b.id}>{b.code}: {b.brand}, {b.k} {b.star}S, {b.idu} + {b.odu}</option>)}
               </select>
-            : <input id="spec-baseModel" readOnly value={base ? base.code + ' (' + base.idu + ' + ' + base.odu + ')' : ''} placeholder="Not picked" />}
-          {!base ? <span className="small warn-t">No base model: costing can't split the price into base + change points.</span> : null}
+            : <input id="spec-baseModel" readOnly value={base ? base.code + ' (' + base.idu + ' + ' + base.odu + ')' : ''} placeholder="No reference" />}
+          {!base ? <span className="small muted">No reference: costing starts from the chassis BOM, and there are no change points to price.</span>
+            : <span className="small muted">Change points are worked out against {base.code}.</span>}
+          {editable && base && p.onPrefill ? <span><button type="button" className="btn sm" onClick={p.onPrefill} disabled={p.prefilling}>{busyLabel(!!p.prefilling, 'Fill spec from this model', 'Copying')}</button>
+            <span className="small muted"> Copies {base.code}'s spec values into blank fields; asks before overwriting.</span></span> : null}
         </div>
         <span className="x small muted">Internal</span>
       </div>

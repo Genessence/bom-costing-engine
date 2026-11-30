@@ -8,7 +8,7 @@ import { busyLabel, Loaded, person, Swatch } from '../../components/ui';
 import { COIL_NOTE, quote, specLabel } from '../../domain/engine';
 import { fmt, fmtIdx } from '../../domain/format';
 import { COSTABLE_STATUSES } from '../../domain/permissions';
-import { BASE_MODELS, COLORS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, MAT_NAME, matColor, ODU_CHASSIS, OVERHEADS, QUARTER_BASIS, STATUS, ZONE_NAME } from '../../domain/seed';
+import { refModelById, COLORS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, MAT_NAME, matColor, ODU_CHASSIS, OVERHEADS, QUARTER_BASIS, STATUS, ZONE_NAME } from '../../domain/seed';
 import type { CostLine, FeatureKey, MatCode, PriceMode, QuoteInput, Request, WeightCode } from '../../domain/types';
 import { useSession } from '../../state/session';
 import { useToast } from '../../state/toasts';
@@ -32,6 +32,11 @@ interface WbState {
   unit: 'all' | 'IDU' | 'ODU';
 }
 
+/** The spec's chassis, else the model's, else a default (a brand-new model may have neither yet). */
+function chassisOf(spec: string | undefined, model: string, list: Record<string, unknown>, dflt: string): string {
+  return spec && list[spec] ? spec : list[model] ? model : dflt;
+}
+
 export function Workbench() {
   const { id = '' } = useParams();
   const { data, mode, patch } = useSession();
@@ -41,7 +46,7 @@ export function Workbench() {
     if (!x || !ok) return;
     const m = model(x.model);
     const [, , com, req] = await Promise.all([
-      api.chassis(IDU_CHASSIS[x.spec.iduCh] ? x.spec.iduCh : m.idu), api.chassis(ODU_CHASSIS[x.spec.oduCh] ? x.spec.oduCh : m.odu), api.commodities(mode), api.startCosting(x.id, mode === 'aicm' ? 'AICM' : 'Manual'),
+      api.chassis(chassisOf(x.spec.iduCh, m.idu, IDU_CHASSIS, 'i2')), api.chassis(chassisOf(x.spec.oduCh, m.odu, ODU_CHASSIS, 'A24')), api.commodities(mode), api.startCosting(x.id, mode === 'aicm' ? 'AICM' : 'Manual'),
     ]);
     patch({ com });
     if (req.status !== x.status) patch({ requests: data.requests.map((r) => (r.id === req.id ? req : r)) });
@@ -81,8 +86,8 @@ function Bench({ x }: { x: Request }) {
   const vers = data.versions.filter((v) => v.model === m.id).sort((a, b) => a.v - b.v), last = vers[vers.length - 1];
   const lines = c.lines.filter((l) => (!w.zone || l.unit + ':' + l.zone === w.zone) && (w.unit === 'all' || l.unit === w.unit));
   const R = c.R;
-  const base = BASE_MODELS.find((b) => b.id === c.baseModel);
-  const iduCh = IDU_CHASSIS[spec.iduCh] ? spec.iduCh : m.idu, oduCh = ODU_CHASSIS[spec.oduCh] ? spec.oduCh : m.odu;
+  const base = refModelById(c.baseModel);
+  const iduCh = chassisOf(spec.iduCh, m.idu, IDU_CHASSIS, 'i2'), oduCh = chassisOf(spec.oduCh, m.odu, ODU_CHASSIS, 'A24');
   const rateTxt = (l: CostLine) => l.type === 'mat' ? `${fmt.n(l.kg, 2)} kg × ${fmt.inr(R[l.m as MatCode], 1)}/kg`
     : l.type === 'cp' ? (l.prRate ? `PR rate ${ctx.prQuarter ?? ''}, ${l.partCode}` : `Landed ${fmt.inr(R.CP)} × ${fmt.n(l.cpFactor ?? 1, 2)}`)
       : (w.priceMode === 'lpp' ? 'LPP ' : 'SAP avg ') + fmt.inr(w.priceMode === 'lpp' ? l.lpp : l.avg);

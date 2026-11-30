@@ -597,3 +597,4 @@ body:has(.scrim) .api-pill{right:auto;left:18px}
 .sim-tbl tr.sel-row td{background:var(--mint-wash)}
 .finder{border:1px solid var(--line);border-radius:var(--r);padding:12px;margin-bottom:14px;background:var(--paper-2)}
 .finder h4{margin:0 0 8px;font-size:14px}
+.ref-t{color:var(--pine-3)}

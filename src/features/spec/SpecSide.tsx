@@ -4,12 +4,12 @@ import { api } from '../../api';
 import { Avatar, busyLabel, person } from '../../components/ui';
 import { specLabel } from '../../domain/engine';
 import { diffCount, diffRevisions } from '../../domain/revisions';
-import { BASE_MODELS } from '../../domain/seed';
+import { refModelById } from '../../domain/seed';
 import type { Request } from '../../domain/types';
 import { whatChanged } from '../../domain/whatChanged';
 import { useToast } from '../../state/toasts';
 
-const show = (k: string, v: string) => (k === 'baseModel' ? BASE_MODELS.find((b) => b.id === v)?.code ?? v : v) || '(blank)';
+const show = (k: string, v: string) => (k === 'baseModel' ? refModelById(v)?.code ?? v : v) || '(blank)';
 
 export function RevisionsPanel({ x }: { x: Request }) {
   const revs = x.revisions;
@@ -75,7 +75,7 @@ export function RemarksPanel({ x, selKey, canPost, costing, onJump, onPosted }: 
             <li key={m.id}><Avatar id={m.who} size={24} /><div>
               <div className="small"><b>{person(m.who).name}</b> <span className="muted">{m.t}</span>{m.priv ? <span className="chip warn" style={{ marginLeft: 6 }}>Costing only</span> : null}</div>
               <div className="rm-text">{m.text}</div>
-              {m.key ? <button className="linkish small" onClick={() => onJump(m.key!)}>📌 {m.key === 'baseModel' ? 'Base model' : specLabel(m.key)}</button> : null}
+              {m.key ? <button className="linkish small" onClick={() => onJump(m.key!)}>📌 {m.key === 'baseModel' ? 'Reference model' : specLabel(m.key)}</button> : null}
             </div></li>
           ))}
         </ul>
@@ -87,7 +87,7 @@ export function RemarksPanel({ x, selKey, canPost, costing, onJump, onPosted }: 
           <div className="row-x small" style={{ flexWrap: 'wrap', gap: 8 }}>
             {selKey === undefined ? <span className="muted">Open the spec sheet to pin a remark to a cell</span> : (
               <label className="row-x" style={{ gap: 4 }}><input type="checkbox" checked={pin && !!selKey} disabled={!selKey} onChange={(e) => setPin(e.target.checked)} />
-                {selKey ? <>Pin to <b>{selKey === 'baseModel' ? 'Base model' : specLabel(selKey)}</b></> : 'Select a cell or field to pin the remark to it'}</label>)}
+                {selKey ? <>Pin to <b>{selKey === 'baseModel' ? 'Reference model' : specLabel(selKey)}</b></> : 'Select a cell or field to pin the remark to it'}</label>)}
             {costing ? <label className="row-x" style={{ gap: 4 }}><input type="checkbox" checked={priv} onChange={(e) => setPriv(e.target.checked)} /> Costing team only (untick to share with R&amp;D and the KAM)</label> : null}
             <span className="spacer"></span>
             <button className="btn sm primary" onClick={post} disabled={busy}>{busyLabel(busy, 'Post remark', 'Posting')}</button>

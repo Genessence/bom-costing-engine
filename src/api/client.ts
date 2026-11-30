@@ -39,6 +39,9 @@ export interface SpecPatch {
   changes?: ChangePoint[];
   parts?: NewPart[];
   tbd?: Record<string, TbdMeta | null>;
+  /** "Fill spec from this model": these field keys were copied from this reference model. `overwrite` confirms
+   *  replacing cells that were already filled (409 without it). */
+  prefill?: { from: string; keys: string[]; overwrite?: boolean };
 }
 export interface CostEntries { cpCost?: Record<string, number | null>; partPrice?: Record<string, number | null> }
 export interface SaveVersionInput {

@@ -8,7 +8,7 @@
    an assumption: change points D = field, E = from, F = to, G = cost effect; new parts D = part code,
    E = description, F = make, G = qty, H = price. */
 import { ALL_ROWS, isBlank, num, rowDef, type SpecRowDef } from './engine';
-import { BASE_MODELS, SPEC_TEMPLATE, normChassis } from './seed';
+import { REF_MODELS, SPEC_TEMPLATE, normChassis } from './seed';
 import type { ChangePoint, NewPart, Spec } from './types';
 
 export type Cell = string | number | boolean | Date | null | undefined;
@@ -73,7 +73,7 @@ export function parseAmberSheet(rows: Rows, onRow?: RowCallback): ParsedSheet {
     if (nb.startsWith('additionalfeature')) { group = ''; return; }
     if (nb.startsWith('basemodel')) {
       const v = str(E);
-      const m = BASE_MODELS.find((x) => norm(x.id) === norm(v) || norm(x.code) === norm(v) || norm(x.name) === norm(v));
+      const m = REF_MODELS.find((x) => norm(x.id) === norm(v) || norm(x.code) === norm(v) || norm(x.name) === norm(v));
       spec.baseModel = m ? m.id : '';
       onRow?.(ri, ['baseModel'], mode);
       if (v && !m) unmapped.push('Base Model "' + v + '" (not an Amber CBU model in the master)');
@@ -159,7 +159,7 @@ export function exportAmberSheet(spec: Spec, changes: ChangePoint[], parts: NewP
       if (r.k === 'capHL') { row(r.xl.b!, '', num(spec.capFL) > 0 ? Math.round(num(spec.capFL) / 2) : ''); return; }
       const b = r.xl.b ?? r.label, d = r.xl.d ?? '';
       if (sec.kind === 'base') {
-        const m = BASE_MODELS.find((x) => x.id === spec.baseModel);
+        const m = REF_MODELS.find((x) => x.id === spec.baseModel);
         row(b, '', m ? m.code : '');
         return;
       }

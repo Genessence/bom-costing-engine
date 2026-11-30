@@ -75,7 +75,8 @@ describe('mock API', () => {
     const api = mk();
     await api.login('ritika');
     await expect(api.saveSpec('REQ-2611-019-M1', { fields: { capFL: 'lots' } })).rejects.toMatchObject({ status: 400 });
-    await expect(api.saveSpec('REQ-2611-019-M1', { fields: { baseModel: 'M-DK18' } })).rejects.toMatchObject({ status: 400 });
+    await expect(api.saveSpec('REQ-2611-019-M1', { fields: { baseModel: 'M-NOPE' } })).rejects.toMatchObject({ status: 400 });
+    await expect(api.saveSpec('REQ-2611-019-M1', { fields: { baseModel: 'M-DK18' } })).resolves.toBeTruthy(); // any model with a BOM
     await expect(api.saveSpec('REQ-2611-019-M1', { fields: { ctlIduPc: 'CMP-GMCC-089A' } })).rejects.toMatchObject({ status: 400 });
     await expect(api.saveSpec('REQ-2611-019-M1', { fields: { capFL: 'TBD' } })).resolves.toBeTruthy();
   });

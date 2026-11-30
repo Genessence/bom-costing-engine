@@ -373,9 +373,12 @@ export const SPEC_TEMPLATE: SpecSectionDef[] = [
     {k:'iRf', label:'Refrigerant', kind:'text', xl:{b:'Refrigerant'}},
     {k:'iFan', label:'Fan', kind:'text', xl:{b:'Fan'}, hint:'Details (No of Blades, Part Code)'}]},
   {id:'base', title:'Base Model, Change Points & New Parts', kind:'base', customerHidden:true, rows:[
-    {k:'baseModel', label:'Base Model (for reference)', kind:'choice', options:[], required:true, xl:{b:'Base Model (For Reference)'}}]}
+    {k:'baseModel', label:'Reference model (optional)', kind:'choice', options:[], xl:{b:'Base Model (For Reference)'}}]}
 ];
-SPEC_TEMPLATE.find((s) => s.id === 'base')!.rows[0].options = BASE_MODELS.map((m) => m.id);
+/** Models a new spec can reference: every seeded model with a BOM (any brand). Optional since the 27 Nov review. */
+export const REF_MODELS = MODELS;
+export const refModelById = (id: string | null | undefined) => (id ? REF_MODELS.find((m) => m.id === id) : undefined);
+SPEC_TEMPLATE.find((s) => s.id === 'base')!.rows[0].options = REF_MODELS.map((m) => m.id);
 
 /** The sample sheet's 22K 5S INV, value for value. Blank part codes, TBD and TBC kept as they are. */
 export const SAMPLE_22K_SPEC: Spec = {

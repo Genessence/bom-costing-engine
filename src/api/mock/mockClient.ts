@@ -2,14 +2,15 @@
    every call logged to the inspector. Returns deep copies so callers can't mutate the "server" state.
    Like a real server it never trusts the client: role, status and input are checked on every call, and
    internal costing rows, change-point costs and part prices are only sent to Costing. */
-import { INTERNAL_KEYS, ALL_ROWS, computedValue, internalFlagsOf, isTbc, isTbd, num, quote, rowDef, specLabel, validateSpec } from '../../domain/engine';
+import { PREFILL_KEYS } from '../../domain/prefill';
+import { INTERNAL_KEYS, ALL_ROWS, computedValue, specFor, internalFlagsOf, isTbc, isTbd, num, quote, rowDef, specLabel, validateSpec } from '../../domain/engine';
 import { can, canEditSpec, canRecheck, canRemark, COSTABLE_STATUSES, isHeadOf, seesCosts, type Action } from '../../domain/permissions';
-import { APPROVED_PARTS, BASE_MODELS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, COSTING_TEAM, emailOf, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, rmId, SAP_LPP, TEAMS, TODAY, UPLOAD_SHEET } from '../../domain/seed';
+import { APPROVED_PARTS, refModelById, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, COSTING_TEAM, emailOf, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, rmId, SAP_LPP, TEAMS, TODAY, UPLOAD_SHEET } from '../../domain/seed';
 import { CRITERION_KEYS, criterionLabel, findValue, usage, valueId } from '../../domain/criteria';
 import { customModel, defaultCode, defaultName, newModelSpec } from '../../domain/newModel';
 import { scoreModels } from '../../domain/similar';
 import { isIsoDate } from '../../domain/timeline';
-import type { ApprovedSpec, BrandSummary, ChangePoint, Criteria, PartSlot, CustomerRequest, FeatureKey, FileMeta, LppMap, Milestone, Model, NewPart, Notification, OutboxMail, Person, PicSlot, Priority, Request, Scenario, SimilarHit, Version } from '../../domain/types';
+import type { ApprovedSpec, BrandSummary, ChangePoint, Criteria, PartSlot, CustomerRequest, FeatureKey, FileMeta, LppMap, Milestone, Model, NewPart, Notification, OutboxMail, Person, PicSlot, Priority, Request, Scenario, SimilarHit, Spec, Version } from '../../domain/types';
 import { ApiError, type ApiClient, type SpecPatch, type UploadFile } from '../client';
 import { tracked } from '../inspector';
 import { getItem, matchPart, searchItems } from '../../domain/itemMaster';
@@ -53,7 +54,7 @@ const MATERIALS = ['Copper', 'Aluminium', 'Steel', 'Plastic', 'Other'];
 function valueError(k: string, v: string): string | null {
   const d = rowDef(k);
   if (!d || v.trim() === '') return null;
-  if (k === 'baseModel') return BASE_MODELS.some((b) => b.id === v) ? null : 'Base model must be an Amber CBU model from the master';
+  if (k === 'baseModel') return refModelById(v) ? null : 'The reference model must be an existing model with a BOM';
   if ((d.kind === 'choice' || d.kind === 'yn' || d.kind === 'yno') && d.options && !d.options.includes(v)) return d.label + ' must be one of: ' + d.options.join(', ');
   if (d.kind === 'num' && !isTbd(v) && !isTbc(v) && !Number.isFinite(num(v))) return d.label + ' must be a number, TBD or TBC';
   if (d.kind === 'part' && !APPROVED_PARTS.some((p) => p.pc === v && p.slot === d.slot)) return d.label + ': ' + v + ' is not an approved part code for this slot';
@@ -387,9 +388,26 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
           if (!EDITABLE_KEYS.has(k)) throw new ApiError(400, 'Unknown spec field ' + k);
           if (t && (!own(PEOPLE, t.owner) || !isIsoDate(t.due))) throw new ApiError(400, 'A TBD needs an owner and a due date');
         });
+        // Prefill from a reference: the values must be the reference's own, and filled cells need confirmation.
+        const pf = patch.prefill;
+        const pfKeys = new Set<string>();
+        if (pf) {
+          const ref = refModelById(pf.from);
+          if (!ref || !Array.isArray(pf.keys)) throw new ApiError(400, 'Pick an existing model with a BOM to fill from');
+          const rs = specFor(ref);
+          pf.keys.forEach((k) => {
+            if (typeof k !== 'string' || !(PREFILL_KEYS as string[]).includes(k) || fields[k] !== rs[k]) throw new ApiError(400, 'Prefilled values must come from ' + ref.code);
+            pfKeys.add(k);
+          });
+          const over = [...pfKeys].filter((k) => (r.spec[k] ?? '').trim() !== '' && r.spec[k] !== rs[k]);
+          if (over.length && !pf.overwrite) throw new ApiError(409, over.length + ' field' + (over.length > 1 ? 's are' : ' is') + ' already filled. Confirm to overwrite: ' + over.slice(0, 6).map(specLabel).join(', '));
+        }
+        r.prefill = r.prefill ?? {};
         let n = 0;
         const keys: string[] = [];
         Object.entries(fields).forEach(([k, v]) => {
+          // The "From reference" mark stays only while the cell holds the copied value.
+          if (pfKeys.has(k)) r.prefill![k] = pf!.from; else if ((r.spec[k] ?? '') !== v) delete r.prefill![k];
           if ((r.spec[k] ?? '') === v) return;
           keys.push(k);
           r.specLog.push({ t: nowStamp(), who: u.id, k, from: r.spec[k] ?? '', to: v });
@@ -400,7 +418,8 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         if (changes) { r.specLog.push({ t: nowStamp(), who: u.id, k: 'changes', from: r.changes.length + ' rows', to: changes.length + ' rows' }); r.changes = changes; n++; }
         if (parts) { r.specLog.push({ t: nowStamp(), who: u.id, k: 'parts', from: r.parts.length + ' rows', to: parts.length + ' rows' }); r.parts = parts; n++; }
         if (patch.tbd) Object.entries(patch.tbd).forEach(([k, t]) => { if (t) r.tbd[k] = { owner: t.owner, due: t.due }; else delete r.tbd[k]; });
-        audit(u.id, 'Edited ' + n + ' spec item(s)', id);
+        if (!Object.keys(r.prefill).length) delete r.prefill;
+        audit(u.id, pf ? 'Filled ' + pfKeys.size + ' spec field(s) from ' + refModelById(pf.from)!.code : 'Edited ' + n + ' spec item(s)', id);
         // The KAM and the R&D head hear about saved edits as they happen. One unread notification per request and
         // person, updated on each save, so a busy editing session doesn't flood the bell. Spec values only: never prices.
         if (n) [r.kam ?? 'rahul', r.lead ?? ''].filter((p) => p && p !== u.id && own(PEOPLE, p)).forEach((p) => {
@@ -986,7 +1005,16 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         });
       }, 220),
 
-    referenceSpec: () => notYet(), requestSpecChange: () => notYet(), activity: () => notYet(),
+    referenceSpec: (modelId) =>
+      call('GET', '/api/models/' + encodeURIComponent(String(modelId).slice(0, 40)) + '/spec', () => {
+        const u = me();
+        if (u.role === 'admin') throw new ApiError(403, 'Admins do not work on specs');
+        const m = refModelById(modelId);
+        if (!m) throw new ApiError(404, 'No reference model ' + String(modelId).slice(0, 40));
+        // Customer rows only: the internal costing summary never leaves for R&D or the KAM.
+        return Object.fromEntries(Object.entries(specFor(m)).filter(([k]) => !INTERNAL.has(k))) as Spec;
+      }, 160),
+    requestSpecChange: () => notYet(), activity: () => notYet(),
     adjustments: () => notYet(), saveAdjustment: () => notYet(), cancelAdjustment: () => notYet(), markFinal: () => notYet(), reopen: () => notYet(),
 
     resetDemo: () =>
