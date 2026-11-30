@@ -126,7 +126,7 @@ Other pure logic, each with tests in `src/domain/*.test.ts`:
 | POST | /api/requests | log a request |
 | PATCH | /api/requests/:id/allocate | lead only |
 | PUT | /api/requests/:id/spec | R&D only; `{fields, changes, parts, tbd}`; validates keys and lengths; writes the spec log |
-| PUT | /api/requests/:id/spec/internal | Costing only; internal costing summary |
+| PUT | /api/requests/:id/spec/internal (403 for every role since 27 Nov) | Costing only; internal costing summary |
 | PUT | /api/requests/:id/pictures/:slot | R&D only; PNG/JPEG/WebP data URL ≤ 700k chars |
 | POST | /api/requests/:id/submit | R&D submits the spec |
 | POST | /api/requests/:id/approve, /return | lead only; return requires a note; approve returns 400 while required fields are blank or a TBD has no owner/due date |
@@ -157,6 +157,19 @@ Other pure logic, each with tests in `src/domain/*.test.ts`:
 | GET, POST | /api/costing/pr-lines | Purchase Requisition lines `{pc, vendor, date, qty, rate}`, Costing only; POST validates every field (used by "Simulate spike") |
 | GET | /api/brands; /api/brands/models/:id/specs | KAM, heads, Costing; approved specs newest first; `quote` only for Costing |
 | POST | /api/mail/send | `{versionId, to[], cc[]}`: at least one To, every address valid, max 10 each; subject/body from the template; customer xlsx attached; logged to the timeline and Outbox; approves the request's change point prices |
+| GET, POST | /api/customer-requests; /api/requests (create) | `CustomerRequest` (brand, summary, attachment, reply-by, priority, head); no models in the input |
+| PATCH | /api/customer-requests/:id/allocate | head of the request only; NEW → Awaiting models (or its existing models to RND) |
+| POST | /api/customer-requests/:id/models | assigned engineer only; 1–12 models `{name?, code?, criteria, ref?}`; each becomes a request-model at RND |
+| GET | /api/files/:id | attachments; people on the request and Costing (a reopen mail sent with a target cost: Costing only) |
+| GET, PUT, DELETE | /api/mdm; /api/mdm/:key/values[/:id]; /api/mdm/critical[/:id] | criteria lists and critical components; read: Costing, Admin, heads, engineers; write: Costing, Admin; delete only unused values; audit-logged |
+| PUT | /api/models/:id/criteria | criteria tags (active list values only) |
+| POST | /api/models/similar | `{criteria, exclude?, costedOnly?, limit?}` → top matches with ticks, score, BOM, last costed; `lastQuote` Costing only |
+| GET | /api/models/:id/spec | a reference model's customer spec rows (no internal rows), for "Fill spec from this model" |
+| POST | /api/requests/:id/change-requests | Costing only: `{key, text}` pinned remark to R&D; no prices in the text |
+| GET | /api/activity | filters `brand, model, from, to, kinds`; amounts, recipients, target cost and costing entries only for Costing |
+| GET, POST | /api/costing/adjustments; /:id/cancel | Costing only; critical-component adjustments with impact (models, per set, total at forecast volume) |
+| POST | /api/costing/versions/:id/final | Costing only; one customer-approved version per model; 409 asks to replace |
+| POST | /api/requests/:id/reopen | engineer, head, Costing (KAM 403); `{reason, notes, targetCost? (Costing only), attachment?}` → REOPENED |
 
 ## Acceptance checklist (run every scenario before calling it done)
 
