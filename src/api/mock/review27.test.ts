@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { createMockClient } from './mockClient';
 import { freshDB } from './db';
 import { CRITERION_KEYS, labelOf, optionsFor, valueId } from '../../domain/criteria';
-import { FEATURE_PRICES, MODELS } from '../../domain/seed';
+import { COSTING_TEAM, emailOf, FEATURE_PRICES, MODELS } from '../../domain/seed';
 import { scoreModels } from '../../domain/similar';
 
 import { prefillSpec } from '../../domain/prefill';
@@ -260,5 +260,35 @@ describe('Costing cannot edit specs', () => {
     expect(src).toMatch(/requestSpecChange/);
     expect(src).toMatch(/\?cell=/); // the read-only jump stays
     expect(INTERNAL_KEYS.length).toBeGreaterThan(5);
+  });
+});
+
+describe('spec-change email to Costing', () => {
+  it('Costing gets an email on every R&D submit, listing the changed fields from → to with model and revision; the KAM email stays', async () => {
+    const api = mk();
+    const id = 'REQ-2611-019-M1';
+    await api.login('ritika');
+    const r0 = (await api.requests()).find((x) => x.id === id)!;
+    const n0 = r0.revisions.length;
+    await api.submitSpec(id);
+    await api.login('navdeep');
+    await api.decide(id, false, 'Recheck the condenser');
+    await api.login('ritika');
+    await api.saveSpec(id, { fields: { cdRows: '3', iseer: '4.7' } });
+    await api.submitSpec(id);
+    await api.login('vivek');
+    const mails = (await api.outbox()).filter((m) => m.rm === id && m.kind === 'spec-change');
+    expect(mails).toHaveLength(2);
+    const last = mails[0];
+    expect(last.to).toEqual(COSTING_TEAM.map(emailOf));
+    expect(last.subject).toMatch(new RegExp('Rev ' + (n0 + 2) + ' changed, 2 fields'));
+    expect(last.body).toMatch(/Model: /);
+    expect(last.body).toMatch(new RegExp('Revision: Rev ' + (n0 + 2)));
+    expect(last.body).toMatch(/ISEER: [\d.]+ → 4\.7/);
+    expect(last.body).toMatch(/→ 3/);
+    expect(last.body).not.toMatch(/₹/);
+    // The KAM's submit email and the in-app notifications are unchanged.
+    expect((await api.outbox()).filter((m) => m.rm === id && m.kind === 'submit')).toHaveLength(2);
+    expect((await api.notifications()).some((n) => n.kind === 'submit' && n.rm === id)).toBe(true);
   });
 });

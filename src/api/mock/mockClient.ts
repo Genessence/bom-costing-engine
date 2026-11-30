@@ -568,6 +568,16 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         const kam = r.kam ?? 'rahul';
         mail({ kind: 'submit', rm: r.id, to: [emailOf(kam)], cc: r.lead ? [emailOf(r.lead)] : [], subject: r.group + ' · ' + modelCode(r) + ': spec Rev ' + rev.n + ' submitted',
           body: u.name + ' submitted Rev ' + rev.n + ' of the ' + modelCode(r) + ' spec.\n\n' + body + '\n\nOpen in BOM Costing to review.' });
+        // Costing gets its own email on every submit (also after a reopen): the changed fields, from → to, for this model and revision.
+        const fieldLines = prev ? diffRevisions(prev, rev).fields.map((f) => '• ' + f.label + ': ' + (f.from || '(blank)') + ' → ' + (f.to || '(blank)')) : [];
+        const reopened = r.reopens?.length ? r.reopens[r.reopens.length - 1] : undefined;
+        const after = reopened && reopened.t > (prev?.t ?? '') ? ' (after the reopen on ' + reopened.t.slice(0, 10) + ')' : '';
+        const csBody = 'Model: ' + modelCode(r) + ' (' + (modelFind(r.model)?.name ?? r.model) + ')\nRequest: ' + r.id + '\nRevision: Rev ' + rev.n + after + ', submitted by ' + u.name + '\n\n'
+          + (prev ? (fieldLines.length ? 'Changed fields since Rev ' + prev.n + ' (from → to):\n' + fieldLines.slice(0, 60).join('\n') + (fieldLines.length > 60 ? '\n… and ' + (fieldLines.length - 60) + ' more' : '') : 'No field changes since Rev ' + prev.n + '.')
+            + (lines.length > fieldLines.length ? '\n\nChange points and new parts:\n' + lines.filter((l) => !fieldLines.includes(l)).slice(0, 20).join('\n') : '')
+            : 'First submission of this spec. ' + body)
+          + '\n\nThe spec goes to ' + (r.lead ? PEOPLE[r.lead].name : 'the R&D head') + ' for approval before it can be costed.';
+        mail({ kind: 'spec-change', rm: r.id, to: COSTING_TEAM.map(emailOf), cc: [], subject: r.group + ' · ' + modelCode(r) + ': spec Rev ' + rev.n + (prev ? ' changed, ' + fieldLines.length + ' field' + (fieldLines.length === 1 ? '' : 's') : ' submitted') + ' (for Costing)', body: csBody });
         notify([r.lead ?? '', r.kam ?? 'rahul', ...COSTING_TEAM], { kind: 'submit', title: 'Rev ' + rev.n + ' submitted: ' + modelCode(r), body, rm: r.id });
         audit(u.id, 'Submitted spec Rev ' + rev.n, id);
         return out(r);
