@@ -205,6 +205,12 @@ Same architecture: pure logic in `src/domain`, all data through `ApiClient`, rol
 - Seed migration: every seeded request has a `CustomerRequest`; the two seeded NEW requests keep their models, and allocating them moves all their models to the engineer. New seed `REQ-2611-026` (Daikin, Ritika) is at "Awaiting models" with a demo PDF attached.
 - Attachments: `GET /api/files/:id` for the KAM, the head, the head's team, the engineer and Costing (Admin 403).
 
+### 2. Criteria master data (MDM), dropdowns only
+- `/mdm` "Master data": Costing and Admin edit, R&D heads and engineers view, the KAM has no access (403 on `GET /api/mdm`). Lists: Capacity (9K–24K with tonnage), Star rating, Type, Compressor technology, Chassis IDU, Chassis ODU, Compressor code (from the approved-parts compressors, plus KSN98D21UEZ3), Indoor motor, Outdoor motor. Also the Critical components list (section 9).
+- Values are added, edited and deactivated (`PUT /api/mdm/:key/values`); delete only when no model uses the value (409 otherwise). Value ids are stable (`capacity:18K`), so a rename or deactivation never breaks an old record. Every change is in the audit log under "Master data · <list>" and on the screen's change log.
+- Criteria are entered only as dropdowns of active values (`components/CriteriaFields.tsx`): adding a model, the similar-model finder and the Model master (`PUT /api/models/:id/criteria`). Each dropdown ends with "Not in the list? Ask Costing/Admin to add it in Master data". The API rejects any value that is not an active list value (an inactive value already on the record is kept).
+- Every seeded model is tagged with all nine criteria (`criteriaOfModel`). Criteria on an added model fill its spec: tonnage, star, category, chassis, compressor and motor part codes.
+
 ## Amber template
 
 Source: `docs/amber/Sample_spec_sheet.xlsx` (not in git: it is Amber's customer file and the repo is public; get it from the team and drop it at that path, and the import tests run automatically, otherwise they are skipped). Amber's "SAC INV Specs" and "Schedule" tabs). Labels are in column B (group) and D (sub-label), values in E. `src/domain/amberXlsx.ts` maps rows ⇄ spec keys; `src/lib/xlsxIo.ts` reads and writes files with SheetJS (loaded on demand).

@@ -4,6 +4,8 @@ import { useState } from 'react';
 import { api, type NewModelInput } from '../../api';
 import { Drawer } from '../../components/Drawer';
 import { busyLabel } from '../../components/ui';
+import { CriteriaFields } from '../../components/CriteriaFields';
+import { useSession } from '../../state/session';
 import { MODELS } from '../../domain/seed';
 import type { CustomerRequest, Request } from '../../domain/types';
 import { useToast } from '../../state/toasts';
@@ -16,6 +18,8 @@ const REFS = MODELS.filter((m) => m.id !== 'M-22K5S');
 
 export function AddModelsDrawer({ g, onClose, onAdded }: { g: CustomerRequest; onClose(): void; onAdded(made: Request[]): void }) {
   const toast = useToast();
+  const { data } = useSession();
+  const lists = data.mdm?.lists ?? [];
   const [rows, setRows] = useState<Draft[]>([blank()]);
   const [busy, setBusy] = useState(false);
   const set = (key: string, p: Partial<Draft>) => setRows((l) => l.map((r) => (r.key === key ? { ...r, ...p } : r)));
@@ -44,6 +48,8 @@ export function AddModelsDrawer({ g, onClose, onAdded }: { g: CustomerRequest; o
             <div className="field"><label htmlFor={'am-code-' + r.key}>Model code <span className="muted small">(optional)</span></label>
               <input className="inp" id={'am-code-' + r.key} value={r.code} maxLength={40} placeholder="Generated if blank" onChange={(e) => set(r.key, { code: e.target.value })} /></div>
           </div>
+          <div className="field"><span className="lbl">Criteria <span className="muted small">(dropdowns from Master data; all optional)</span></span>
+            <CriteriaFields lists={lists} value={r.criteria} onChange={(c) => set(r.key, { criteria: c })} idPrefix={'am-' + r.key} compact /></div>
           <div className="field"><label htmlFor={'am-ref-' + r.key}>Reference model <span className="muted small">(optional)</span></label>
             <select className="sel" id={'am-ref-' + r.key} value={r.ref ?? ''} onChange={(e) => set(r.key, { ref: e.target.value || null })}>
               <option value="">No reference (new model)</option>

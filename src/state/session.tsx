@@ -1,7 +1,8 @@
 /* Session (user, rate-source mode) + a client-side cache of what the API returned.
    All data enters through `api`; screens never touch the mock DB. */
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, type CommodityState } from '../api';
+import { api, type CommodityState, type MdmState } from '../api';
+import { can } from '../domain/permissions';
 import { snapshotFrom } from '../domain/engine';
 import type { CpPrice } from '../domain/cpLibrary';
 import { quartersOf, ratesFor, type PrLine } from '../domain/pr';
@@ -34,8 +35,10 @@ export interface Data {
   groups: CustomerRequest[];
   /** Model master: seeded models and the ones R&D added (registered for lookups by id). */
   catalog: Model[];
+  /** Criteria master data and critical components (Costing, Admin, R&D). */
+  mdm: MdmState | null;
 }
-const EMPTY: Data = { requests: [], versions: [], scenarios: [], audit: [], com: null, parts: [], lpp: {}, features: null, notifs: [], cpLib: [], prLines: [], groups: [], catalog: [] };
+const EMPTY: Data = { requests: [], versions: [], scenarios: [], audit: [], com: null, parts: [], lpp: {}, features: null, notifs: [], cpLib: [], prLines: [], groups: [], catalog: [], mdm: null };
 export const SEED_MANUAL = Object.fromEntries(COMMODITIES.map((c) => [c.code, c.q3])) as RateSnapshot;
 
 interface Session {
@@ -92,6 +95,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       case 'cpLib': return { cpLib: await api.cpLibrary() };
       case 'prLines': return { prLines: await api.prLines() };
       case 'groups': return { groups: await api.customerRequests() };
+      case 'mdm': return { mdm: await api.mdm() };
       case 'catalog': { const { models } = await api.models(); registerModels(models); return { catalog: models }; }
     }
   }, []);
@@ -106,6 +110,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const costing = r.user.role === 'costing';
     const first: (keyof Data)[] = ['requests', 'groups', 'catalog', 'audit', 'parts', 'notifs'];
     if (costing) first.push('versions', 'com', 'scenarios', 'features', 'cpLib', 'prLines');
+    if (can(r.user.role, 'mdm:read')) first.push('mdm');
     const loaded = Object.assign({ ...EMPTY }, ...(await Promise.all(first.map((k) => fetchKey(k, 'aicm', EMPTY))))) as Data;
     if (costing) Object.assign(loaded, await fetchKey('lpp', 'aicm', loaded));
     setData(loaded);

@@ -5,10 +5,10 @@
 import { INTERNAL_KEYS, ALL_ROWS, computedValue, internalFlagsOf, isTbc, isTbd, num, quote, rowDef, specLabel, validateSpec } from '../../domain/engine';
 import { can, canEditSpec, canRecheck, canRemark, COSTABLE_STATUSES, isHeadOf, seesCosts, type Action } from '../../domain/permissions';
 import { APPROVED_PARTS, BASE_MODELS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, COSTING_TEAM, emailOf, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, rmId, SAP_LPP, TEAMS, TODAY, UPLOAD_SHEET } from '../../domain/seed';
-import { CRITERION_KEYS, criterionLabel, findValue } from '../../domain/criteria';
+import { CRITERION_KEYS, criterionLabel, findValue, usage, valueId } from '../../domain/criteria';
 import { customModel, defaultCode, defaultName, newModelSpec } from '../../domain/newModel';
 import { isIsoDate } from '../../domain/timeline';
-import type { ApprovedSpec, BrandSummary, ChangePoint, Criteria, CustomerRequest, FeatureKey, FileMeta, LppMap, Milestone, Model, NewPart, Notification, OutboxMail, Person, PicSlot, Priority, Request, Scenario, Version } from '../../domain/types';
+import type { ApprovedSpec, BrandSummary, ChangePoint, Criteria, PartSlot, CustomerRequest, FeatureKey, FileMeta, LppMap, Milestone, Model, NewPart, Notification, OutboxMail, Person, PicSlot, Priority, Request, Scenario, Version } from '../../domain/types';
 import { ApiError, type ApiClient, type SpecPatch, type UploadFile } from '../client';
 import { tracked } from '../inspector';
 import { getItem, matchPart, searchItems } from '../../domain/itemMaster';
@@ -40,6 +40,7 @@ const MAX_TEXT = 200, MAX_ROWS = 60, MAX_PIC = 700_000;
 const EDITABLE_KEYS = new Set(ALL_ROWS.filter((r) => !r.sec.internal && r.kind !== 'computed').map((r) => r.k));
 const INTERNAL = new Set(INTERNAL_KEYS);
 const PIC_SLOTS: PicSlot[] = ['idu', 'odu', 'remote'];
+const PART_SLOTS: PartSlot[] = ['ctlIdu', 'ctlOdu', 'cp', 'ifm', 'ofm', 'eev', 'rv', 'svc'];
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_TEXT;
 const own = <T extends object>(o: T, k: unknown): k is keyof T => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
 const MONEY_NOTE = /₹|@|\b(rs\.?|inr)\s?\d|\d\s*(per set|\/set)\b|\btarget\b[^.;\n]*\d/i;
@@ -161,6 +162,10 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
     return g;
   };
   const gOut = (g: CustomerRequest) => viewGroup(g, me());
+  const mdmState = () => {
+    const use = usage(allModels());
+    return { lists: DB.mdm, critical: DB.critical, usage: Object.fromEntries([...use.entries()].map(([k, v]) => [k, v.length])) };
+  };
   const storeFile = (f: ReturnType<typeof checkUpload>, by: string): FileMeta => {
     const meta: FileMeta = { id: 'FILE-' + ++seq, name: f.name, type: f.type, size: f.size, t: nowStamp(), by };
     DB.files[meta.id] = { meta, dataUrl: f.dataUrl };
@@ -871,8 +876,97 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
     audit: () => call('GET', '/api/audit?limit=50', () => { const u = me(); return seesCosts(u.role) ? DB.audit : DB.audit.filter((a) => !a.costing); }, 200),
 
     /* ----- endpoints filled in by later sections ----- */
-    mdm: () => notYet(), saveMdmValue: () => notYet(), deleteMdmValue: () => notYet(), saveCritical: () => notYet(), removeCritical: () => notYet(),
-    saveModelCriteria: () => notYet(), similarModels: () => notYet(), referenceSpec: () => notYet(), requestSpecChange: () => notYet(), activity: () => notYet(),
+    mdm: () => call('GET', '/api/mdm', () => { allow('mdm:read', 'Your role cannot open master data'); return mdmState(); }, 160),
+
+    saveMdmValue: (key, v) =>
+      call('PUT', '/api/mdm/' + key + '/values', () => {
+        const u = allow('mdm:write', 'Only Costing and Admin can edit master data');
+        const list = DB.mdm.find((l) => l.key === key);
+        if (!list) throw new ApiError(404, 'No master data list ' + String(key).slice(0, 30));
+        const label = typeof v?.label === 'string' ? v.label.replace(/\s+/g, ' ').trim() : '';
+        const meta = typeof v.meta === 'string' ? v.meta.trim() : '';
+        if (!label || label.length > 60 || meta.length > 30) throw new ApiError(400, 'A value is 1 to 60 characters (note up to 30)');
+        const clash = list.values.find((x) => x.label.toLowerCase() === label.toLowerCase() && x.id !== v.id);
+        if (clash) throw new ApiError(409, list.label + ' already has ' + clash.label);
+        const where = 'Master data · ' + list.label;
+        if (v.id) {
+          const cur = list.values.find((x) => x.id === v.id);
+          if (!cur) throw new ApiError(404, 'No such value');
+          if (cur.label !== label) audit(u.id, 'Renamed ' + cur.label + ' → ' + label, where);
+          if ((cur.meta ?? '') !== meta) audit(u.id, 'Changed the note on ' + label + ': ' + (cur.meta || '(none)') + ' → ' + (meta || '(none)'), where);
+          if (typeof v.active === 'boolean' && v.active !== cur.active) audit(u.id, (v.active ? 'Reactivated ' : 'Deactivated ') + label, where);
+          cur.label = label;
+          if (meta) cur.meta = meta; else delete cur.meta;
+          if (typeof v.active === 'boolean') cur.active = v.active;
+        } else {
+          const id = valueId(key, label);
+          if (list.values.some((x) => x.id === id)) throw new ApiError(409, 'That value existed before; reactivate it instead');
+          list.values.push({ id, label, ...(meta ? { meta } : {}), active: true });
+          audit(u.id, 'Added ' + label + (meta ? ' (' + meta + ')' : ''), where);
+        }
+        return mdmState();
+      }, 200),
+
+    deleteMdmValue: (key, vid) =>
+      call('DELETE', '/api/mdm/' + key + '/values/' + encodeURIComponent(String(vid).slice(0, 80)), () => {
+        const u = allow('mdm:write', 'Only Costing and Admin can edit master data');
+        const list = DB.mdm.find((l) => l.key === key);
+        const cur = list?.values.find((x) => x.id === vid);
+        if (!list || !cur) throw new ApiError(404, 'No such value');
+        const n = usage(allModels()).get(cur.id)?.length ?? 0;
+        if (n) throw new ApiError(409, cur.label + ' is used by ' + n + ' model' + (n > 1 ? 's' : '') + '. Deactivate it instead, so old records keep it.');
+        list.values = list.values.filter((x) => x.id !== vid);
+        audit(u.id, 'Deleted unused value ' + cur.label, 'Master data · ' + list.label);
+        return mdmState();
+      }, 200),
+
+    saveCritical: (c) =>
+      call('PUT', '/api/mdm/critical', () => {
+        const u = allow('mdm:write', 'Only Costing and Admin can edit master data');
+        const label = typeof c?.label === 'string' ? c.label.replace(/\s+/g, ' ').trim() : '';
+        if (!label || label.length > 60) throw new ApiError(400, 'Name the critical component (up to 60 characters)');
+        const slots = Array.isArray(c.slots) ? [...new Set(c.slots)] : [];
+        if (slots.some((x) => !(PART_SLOTS as string[]).includes(x))) throw new ApiError(400, 'Unknown part category');
+        const pc = typeof c.pc === 'string' ? c.pc.trim().toUpperCase() : '';
+        if (pc && !(APPROVED_PARTS.some((p) => p.pc === pc) || own(SAP_LPP, pc))) throw new ApiError(400, pc + ' is not a known part code');
+        if (!slots.length && !pc) throw new ApiError(400, 'Pick a part category or enter a part code');
+        if (DB.critical.some((x) => x.id !== c.id && x.label.toLowerCase() === label.toLowerCase())) throw new ApiError(409, label + ' is already on the list');
+        if (c.id) {
+          const cur = DB.critical.find((x) => x.id === c.id);
+          if (!cur) throw new ApiError(404, 'No such critical component');
+          Object.assign(cur, { label, slots, pc: pc || undefined, active: typeof c.active === 'boolean' ? c.active : cur.active });
+          audit(u.id, 'Edited critical component ' + label, 'Master data · Critical components');
+        } else {
+          DB.critical.push({ id: 'CC-' + ++seq, label, slots, ...(pc ? { pc } : {}), active: true });
+          audit(u.id, 'Added critical component ' + label, 'Master data · Critical components');
+        }
+        return mdmState();
+      }, 200),
+
+    removeCritical: (cid) =>
+      call('DELETE', '/api/mdm/critical/' + encodeURIComponent(String(cid).slice(0, 40)), () => {
+        const u = allow('mdm:write', 'Only Costing and Admin can edit master data');
+        const cur = DB.critical.find((x) => x.id === cid);
+        if (!cur) throw new ApiError(404, 'No such critical component');
+        if (DB.adjustments.some((a) => a.component === cid && !a.cancelled)) throw new ApiError(409, cur.label + ' has price adjustments. Cancel them first.');
+        DB.critical = DB.critical.filter((x) => x.id !== cid);
+        audit(u.id, 'Removed critical component ' + cur.label, 'Master data · Critical components');
+        return mdmState();
+      }, 200),
+
+    saveModelCriteria: (modelId, criteria) =>
+      call('PUT', '/api/models/' + encodeURIComponent(String(modelId).slice(0, 40)) + '/criteria', () => {
+        const u = allow('model:criteria', 'Your role cannot tag models');
+        const m = modelFind(modelId);
+        if (!m) throw new ApiError(404, 'No model ' + modelId);
+        const clean = cleanCriteria(criteria, m.criteria);
+        const custom = DB.customModels.find((x) => x.id === m.id);
+        if (custom) custom.criteria = clean; else DB.modelCriteria[m.id] = clean;
+        audit(u.id, 'Updated the criteria of ' + m.code, 'Model master');
+        return modelFind(modelId)!;
+      }, 200),
+
+    similarModels: () => notYet(), referenceSpec: () => notYet(), requestSpecChange: () => notYet(), activity: () => notYet(),
     adjustments: () => notYet(), saveAdjustment: () => notYet(), cancelAdjustment: () => notYet(), markFinal: () => notYet(), reopen: () => notYet(),
 
     resetDemo: () =>

@@ -1,14 +1,16 @@
 import { useState, type KeyboardEvent as RKE } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../api';
-import { BrandDot, Loaded } from '../../components/ui';
+import { BrandDot, busyLabel, Loaded } from '../../components/ui';
+import { CriteriaFields } from '../../components/CriteriaFields';
+import { CRITERIA } from '../../domain/criteria';
 import { fmt } from '../../domain/format';
 import { can } from '../../domain/permissions';
 import { FEATURES, IDU_CHASSIS, modelById, ODU_CHASSIS, TODAY } from '../../domain/seed';
 import { addDays, daysBetween, isIsoDate, isLate, moveMilestone } from '../../domain/timeline';
-import type { Milestone, Model } from '../../domain/types';
+import type { Criteria, Milestone, Model } from '../../domain/types';
 import type { ModelMaster as MM } from '../../api/client';
-import { useUser } from '../../state/session';
+import { useSession, useUser } from '../../state/session';
 import { useToast } from '../../state/toasts';
 import { useUiState } from '../../state/uiMemory';
 import { useLoad } from '../../state/useLoad';
@@ -24,7 +26,8 @@ export function ModelMaster() {
       if (!id) return <MasterList mm={mm} />;
       const m = mm.models.find((x) => x.id === id);
       if (!m) return <div className="empty">Model not found. <Link to="/models">Back to the model master</Link></div>;
-      return <ModelPage m={m} ms={mm.timelines[m.id] ?? []} onSaved={(ms) => setMM({ ...mm, timelines: { ...mm.timelines, [m.id]: ms } })} />;
+      return <ModelPage m={m} ms={mm.timelines[m.id] ?? []} onSaved={(ms) => setMM({ ...mm, timelines: { ...mm.timelines, [m.id]: ms } })}
+        onModel={(nm) => setMM({ ...mm, models: mm.models.map((x) => (x.id === nm.id ? { ...x, criteria: nm.criteria } : x)) })} />;
     }}</Loaded>
   );
 }
@@ -73,7 +76,7 @@ function MasterList({ mm }: { mm: MM }) {
   );
 }
 
-function ModelPage({ m, ms, onSaved }: { m: Model; ms: Milestone[]; onSaved(ms: Milestone[]): void }) {
+function ModelPage({ m, ms, onSaved, onModel }: { m: Model; ms: Milestone[]; onSaved(ms: Milestone[]): void; onModel(m: Model): void }) {
   const [tab, setTab] = useUiState<'overview' | 'timeline'>('modelTab:' + m.id, () => 'overview');
   const tabKey = (e: RKE) => {
     if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
@@ -87,26 +90,57 @@ function ModelPage({ m, ms, onSaved }: { m: Model; ms: Milestone[]; onSaved(ms: 
     <>
       <div className="page-head">
         <div className="t"><div className="crumbs"><Link to="/models">Model master</Link> / {m.code}</div><h1>{m.name}</h1>
-          <p>{m.k} {m.star}-star {m.type}, {m.idu} + {m.odu}.</p></div>
+          <p>{m.custom ? 'Added by R&D on a request.' : `${m.k} ${m.star}-star ${m.type}, ${m.idu} + ${m.odu}.`}</p></div>
         <div className="seg" role="tablist" aria-label="Model sections">
           <button role="tab" id="tab-ov" aria-controls="pane" tabIndex={tab === 'overview' ? 0 : -1} onKeyDown={tabKey} aria-selected={tab === 'overview'} className={tab === 'overview' ? 'on' : ''} onClick={() => setTab('overview')}>Overview</button>
           <button role="tab" id="tab-tl" aria-controls="pane" tabIndex={tab === 'timeline' ? 0 : -1} onKeyDown={tabKey} aria-selected={tab === 'timeline'} className={tab === 'timeline' ? 'on' : ''} onClick={() => setTab('timeline')}>Development timeline</button>
         </div>
       </div>
       <div id="pane" role="tabpanel" aria-labelledby={tab === 'overview' ? 'tab-ov' : 'tab-tl'}>
-        {tab === 'overview' ? <Overview m={m} /> : <Timeline m={m} ms={ms} onSaved={onSaved} />}
+        {tab === 'overview' ? <Overview m={m} onModel={onModel} /> : <Timeline m={m} ms={ms} onSaved={onSaved} />}
       </div>
     </>
   );
 }
 
-function Overview({ m }: { m: Model }) {
+/** Criteria tags for the similar-model finder: dropdowns from Master data only. */
+function CriteriaPanel({ m, onModel }: { m: Model; onModel(m: Model): void }) {
+  const u = useUser();
+  const { data, refresh } = useSession();
+  const toast = useToast();
+  const [c, setC] = useState<Criteria>(m.criteria ?? {});
+  const [busy, setBusy] = useState(false);
+  const lists = data.mdm?.lists ?? [];
+  const edit = can(u.role, 'model:criteria') && lists.length > 0;
+  const dirty = JSON.stringify(c) !== JSON.stringify(m.criteria ?? {});
+  const save = async () => {
+    setBusy(true);
+    try { onModel(await api.saveModelCriteria(m.id, c)); void refresh('catalog', 'mdm', 'audit'); toast('Criteria saved for ' + m.code); }
+    catch (e) { toast((e as Error).message, true); }
+    setBusy(false);
+  };
+  return (
+    <div className="panel" style={{ marginTop: 16 }}><div className="panel-h"><h3>Criteria</h3><span className="small muted">Used to find similar models</span></div><div className="panel-b">
+      {lists.length ? <CriteriaFields lists={lists} value={c} onChange={setC} idPrefix={'mc-' + m.id} disabled={!edit} />
+        : <dl className="crit-grid">{CRITERIA.map((k) => <div key={k.key}><dt className="small muted">{k.label}</dt><dd style={{ margin: 0 }}>{(m.criteria?.[k.key] ?? '').split(':').slice(1).join(':') || '—'}</dd></div>)}</dl>}
+      {edit ? <div className="row-x" style={{ marginTop: 10 }}><span className="spacer"></span>
+        <button className="btn" disabled={!dirty || busy} onClick={() => setC(m.criteria ?? {})}>Reset</button>
+        <button className="btn primary" disabled={!dirty || busy} onClick={() => void save()}>{busyLabel(busy, 'Save criteria', 'Saving')}</button></div> : null}
+    </div></div>
+  );
+}
+
+function Overview({ m, onModel }: { m: Model; onModel(m: Model): void }) {
+  return <><OverviewTable m={m} /><CriteriaPanel key={m.id + JSON.stringify(m.criteria)} m={m} onModel={onModel} /></>;
+}
+
+function OverviewTable({ m }: { m: Model }) {
   const base = m.base ? modelById(m.base) : undefined;
   const rows: [string, string][] = [
-    ['Brand / series', m.brand + ' · ' + m.series], ['Model code', m.code], ['Rating', `${m.k} (${m.tr.toFixed(1)} TR), ${m.star}-star, ISEER ${m.iseer}`],
-    ['Type', m.type], ['Capacity at full load', fmt.n(m.capFL) + ' W'],
+    ['Brand / series', m.brand + ' · ' + m.series], ['Model code', m.code], ['Rating', m.custom ? [m.k, m.star ? m.star + '-star' : ''].filter(Boolean).join(', ') || 'From the spec sheet' : `${m.k} (${m.tr.toFixed(1)} TR), ${m.star}-star, ISEER ${m.iseer}`],
+    ['Type', m.custom ? 'Added by R&D on a request; the spec lives on the request' : m.type], ['Capacity at full load', m.capFL ? fmt.n(m.capFL) + ' W' : '—'],
     ['Indoor chassis', IDU_CHASSIS[m.idu]?.label ?? m.idu], ['Outdoor chassis', ODU_CHASSIS[m.odu]?.label ?? m.odu], ['Compressor', m.compressor],
-    ['Base model', base ? base.code + ' · ' + base.name : 'This is a base model'],
+    ['Reference model', base ? base.code + ' · ' + base.name : m.custom ? 'None (costed from the chassis BOM)' : 'This is a base model'],
     ['Cost-impact features', m.features.length ? m.features.map((k) => FEATURES.find((f) => f.k === k)?.label).join(', ') : 'None'],
     ['Change points', m.changes.length ? m.changes.map((c) => c.label).join(', ') : 'None'],
     ['New parts', m.parts.length ? m.parts.map((p) => p.desc).join(', ') : 'None'],

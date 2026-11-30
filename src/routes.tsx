@@ -21,6 +21,7 @@ import { Admin } from './features/admin/Admin';
 import { ModelMaster } from './features/models/ModelMaster';
 import { Outbox } from './features/outbox/Outbox';
 import { Brands } from './features/brands/Brands';
+import { MasterData } from './features/mdm/MasterData';
 
 /** Locked modules render the "restricted" page instead of the screen (and make no API calls). */
 function Guard({ mod, children }: { mod: ModuleId; children: ReactNode }) {
@@ -52,6 +53,7 @@ export function AppRoutes() {
       <Route path="/brands/:brand" element={<Guard mod="brands"><Brands /></Guard>} />
       <Route path="/brands/:brand/:modelId" element={<Guard mod="brands"><Brands /></Guard>} />
       <Route path="/outbox" element={<Guard mod="outbox"><Outbox /></Guard>} />
+      <Route path="/mdm" element={<Guard mod="mdm"><MasterData /></Guard>} />
       <Route path="/admin" element={<Guard mod="admin"><Admin /></Guard>} />
       <Route path="*" element={<Navigate to="/home" replace />} />
     </Routes>

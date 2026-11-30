@@ -575,3 +575,18 @@ body:has(.scrim) .api-pill{right:auto;left:18px}
 /* Add models drawer */
 .am-row{border:1px solid var(--line);border-radius:var(--r);padding:10px 12px 12px;margin:0 0 12px;background:var(--paper);display:grid;gap:10px;min-width:0}
 .am-row legend{font-weight:600;font-size:13px;padding:0 4px}
+/* Criteria dropdowns */
+.crit-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+.crit-grid.compact{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.crit-grid .sel.on{border-color:var(--pine-3);background:var(--mint-wash)}
+.crit-hint{grid-column:1/-1;margin:0}
+/* Master data */
+.mdm-layout{display:grid;grid-template-columns:240px 1fr;gap:16px;align-items:start}
+.mdm-nav{display:flex;flex-direction:column;gap:2px;padding:6px}
+.mdm-nav button{display:flex;justify-content:space-between;gap:8px;text-align:left;background:none;border:0;border-radius:var(--r-sm);padding:8px 10px;color:var(--ink)}
+.mdm-nav button:hover{background:var(--paper-2)}
+.mdm-nav button[aria-current="true"]{background:var(--pine);color:#fff}
+.mdm-nav button[aria-current="true"] .muted{color:#CFE3DA}
+.inactive-row td{color:var(--ink-3)}
+@media (max-width:820px){.mdm-layout{grid-template-columns:1fr}.mdm-nav{flex-direction:row;overflow-x:auto}.mdm-nav button{white-space:nowrap}}
+.danger-t{color:var(--up)}
