@@ -393,7 +393,7 @@ export interface ChassisResult {
 }
 export interface ChangeRow extends ChangePoint { auto: boolean; effect: number; priced: boolean; k?: string }
 /** Price order for a new part: last buying price (LPP) when the code has one, else Costing's tentative price, else a weight estimate. */
-export interface PartRow extends NewPart { unitPrice: number; cost: number; source: 'lpp' | 'tentative' | 'estimate' | 'missing' }
+export interface PartRow extends NewPart { unitPrice: number; cost: number; source: 'lpp' | 'tentative' | 'estimate' | 'missing'; adj?: { base: number; delta: number; label: string; id: string } }
 export interface FeatureRow { k: FeatureKey; label: string; cost: number }
 
 export interface QuoteOptions {

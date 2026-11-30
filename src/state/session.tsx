@@ -1,13 +1,14 @@
 /* Session (user, rate-source mode) + a client-side cache of what the API returned.
    All data enters through `api`; screens never touch the mock DB. */
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, type CommodityState, type MdmState } from '../api';
+import { api, type AdjustmentState, type CommodityState, type MdmState } from '../api';
+import { nextQuarter, pricePeriods, rulesFor } from '../domain/adjust';
 import { can } from '../domain/permissions';
 import { snapshotFrom } from '../domain/engine';
 import type { CpPrice } from '../domain/cpLibrary';
 import { quartersOf, ratesFor, type PrLine } from '../domain/pr';
 import { useUiState } from './uiMemory';
-import { COMMODITIES, FEATURE_PRICES, MODELS, QUARTER_BASIS } from '../domain/seed';
+import { COMMODITIES, FEATURE_PRICES, MODELS, QUARTER_BASIS, TODAY } from '../domain/seed';
 import type {
   ApprovedPart, AuditEvent, CustomerRequest, FeaturePrices, LppMap, Model, Notification, Person, QuoteCtx, RateMode, RateSnapshot, Request, Scenario, Version,
 } from '../domain/types';
@@ -37,8 +38,10 @@ export interface Data {
   catalog: Model[];
   /** Criteria master data and critical components (Costing, Admin, R&D). */
   mdm: MdmState | null;
+  /** Critical-component price adjustments and their impact (Costing only). */
+  adj: AdjustmentState | null;
 }
-const EMPTY: Data = { requests: [], versions: [], scenarios: [], audit: [], com: null, parts: [], lpp: {}, features: null, notifs: [], cpLib: [], prLines: [], groups: [], catalog: [], mdm: null };
+const EMPTY: Data = { requests: [], versions: [], scenarios: [], audit: [], com: null, parts: [], lpp: {}, features: null, notifs: [], cpLib: [], prLines: [], groups: [], catalog: [], mdm: null, adj: null };
 export const SEED_MANUAL = Object.fromEntries(COMMODITIES.map((c) => [c.code, c.q3])) as RateSnapshot;
 
 interface Session {
@@ -56,6 +59,10 @@ interface Session {
   prQuarter: string;
   prQuarters: string[];
   setPrQuarter(q: string): void;
+  /** "Price for" period (default: next quarter). Critical-component adjustments covering it apply. */
+  pricePeriod: string;
+  pricePeriods: string[];
+  setPricePeriod(p: string): void;
   login(uid: string): Promise<Person>;
   signOut(): void;
   refresh(...keys: (keyof Data)[]): Promise<void>;
@@ -76,6 +83,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [mode, setMode] = useState<RateMode>('aicm');
   const [data, setData] = useState<Data>(EMPTY);
   const [prQ, setPrQuarter] = useUiState<string>('prQuarter', () => '');
+  const [period, setPricePeriod] = useUiState<string>('pricePeriod', () => nextQuarter(TODAY));
   const dataRef = useRef(data);
   dataRef.current = data;
 
@@ -96,6 +104,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       case 'prLines': return { prLines: await api.prLines() };
       case 'groups': return { groups: await api.customerRequests() };
       case 'mdm': return { mdm: await api.mdm() };
+      case 'adj': return { adj: await api.adjustments() };
       case 'catalog': { const { models } = await api.models(); registerModels(models); return { catalog: models }; }
     }
   }, []);
@@ -109,7 +118,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const r = await api.login(uid);
     const costing = r.user.role === 'costing';
     const first: (keyof Data)[] = ['requests', 'groups', 'catalog', 'audit', 'parts', 'notifs'];
-    if (costing) first.push('versions', 'com', 'scenarios', 'features', 'cpLib', 'prLines');
+    if (costing) first.push('versions', 'com', 'scenarios', 'features', 'cpLib', 'prLines', 'adj');
     if (can(r.user.role, 'mdm:read')) first.push('mdm');
     const loaded = Object.assign({ ...EMPTY }, ...(await Promise.all(first.map((k) => fetchKey(k, 'aicm', EMPTY))))) as Data;
     if (costing) Object.assign(loaded, await fetchKey('lpp', 'aicm', loaded));
@@ -131,9 +140,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const prQuarters = quartersOf(cpLines);
     const prQuarter = prQ && prQuarters.includes(prQ) ? prQ : prQuarters[prQuarters.length - 1] ?? '';
     const pr = cpLines.length ? ratesFor(cpLines, prQuarter) : undefined;
-    const ctx: QuoteCtx = { snap, lpp: data.lpp, features: data.features ?? FEATURE_PRICES, pr, prQuarter: pr ? prQuarter : undefined };
-    return { user, mode, data, manual, snap, basisLabel, ctx, setMode, prQuarter, prQuarters, setPrQuarter, login, signOut, refresh, patch };
-  }, [user, mode, data, prQ, setPrQuarter, login, signOut, refresh, patch]);
+    const periods = pricePeriods(TODAY);
+    const pricePeriod = periods.includes(period) ? period : nextQuarter(TODAY);
+    const adj = data.adj ? rulesFor(data.adj.list, data.mdm?.critical ?? [], pricePeriod) : undefined;
+    const ctx: QuoteCtx = { snap, lpp: data.lpp, features: data.features ?? FEATURE_PRICES, pr, prQuarter: pr ? prQuarter : undefined, ...(adj?.length ? { adj } : {}), period: pricePeriod };
+    return { user, mode, data, manual, snap, basisLabel, ctx, setMode, prQuarter, prQuarters, setPrQuarter, pricePeriod, pricePeriods: periods, setPricePeriod, login, signOut, refresh, patch };
+  }, [user, mode, data, prQ, setPrQuarter, period, setPricePeriod, login, signOut, refresh, patch]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

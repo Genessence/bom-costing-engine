@@ -3,16 +3,17 @@
    Like a real server it never trusts the client: role, status and input are checked on every call, and
    internal costing rows, change-point costs and part prices are only sent to Costing. */
 import { PREFILL_KEYS } from '../../domain/prefill';
-import { INTERNAL_KEYS, ALL_ROWS, computedValue, specFor, internalFlagsOf, isTbc, isTbd, num, quote, rowDef, specLabel, validateSpec } from '../../domain/engine';
+import { INTERNAL_KEYS, ALL_ROWS, computedValue, specFor, modelInput, internalFlagsOf, isTbc, isTbd, num, quote, rowDef, specLabel, validateSpec } from '../../domain/engine';
 import { can, canEditSpec, canRecheck, canRemark, COSTABLE_STATUSES, isHeadOf, seesCosts, type Action } from '../../domain/permissions';
-import { APPROVED_PARTS, refModelById, COMMODITIES, FEATURES, IDU_CHASSIS, COSTING_TEAM, emailOf, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, rmId, SAP_LPP, TEAMS, TODAY, UPLOAD_SHEET } from '../../domain/seed';
+import { APPROVED_PARTS, refModelById, COMMODITIES, FEATURES, IDU_CHASSIS, COSTING_TEAM, emailOf, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, rmId, SAP_LPP, TEAMS, TODAY, UPLOAD_SHEET, volumeOf } from '../../domain/seed';
 import { CRITERION_KEYS, criterionLabel, findValue, usage, valueId } from '../../domain/criteria';
 import { customModel, defaultCode, defaultName, newModelSpec } from '../../domain/newModel';
 import { scoreModels } from '../../domain/similar';
+import { adjText, isMonth, nextQuarter, pricePeriods, rulesFor } from '../../domain/adjust';
 import { ACTIVITY_KINDS, buildActivity, filterActivity } from '../../domain/activity';
 import { isIsoDate } from '../../domain/timeline';
-import type { ApprovedSpec, BrandSummary, ChangePoint, Criteria, PartSlot, CustomerRequest, FeatureKey, FileMeta, LppMap, Milestone, Model, NewPart, Notification, OutboxMail, Person, PicSlot, Priority, Remark, Request, Scenario, SimilarHit, Spec, Version } from '../../domain/types';
-import { ApiError, type ApiClient, type SpecPatch, type UploadFile } from '../client';
+import type { ApprovedSpec, BrandSummary, ChangePoint, Criteria, PartSlot, CustomerRequest, FeatureKey, FileMeta, LppMap, Milestone, Model, NewPart, Notification, OutboxMail, Person, PicSlot, Priority, AdjustRule, PriceAdjustment, RateSnapshot, Remark, Request, Scenario, SimilarHit, Spec, Version } from '../../domain/types';
+import { ApiError, type AdjustmentImpact, type ApiClient, type ImpactRow, type SpecPatch, type UploadFile } from '../client';
 import { tracked } from '../inspector';
 import { getItem, matchPart, searchItems } from '../../domain/itemMaster';
 import { diffRevisions, snapshot } from '../../domain/revisions';
@@ -43,6 +44,8 @@ const MAX_TEXT = 200, MAX_ROWS = 60, MAX_PIC = 700_000;
 const EDITABLE_KEYS = new Set(ALL_ROWS.filter((r) => !r.sec.internal && r.kind !== 'computed').map((r) => r.k));
 const INTERNAL = new Set(INTERNAL_KEYS);
 const PIC_SLOTS: PicSlot[] = ['idu', 'odu', 'remote'];
+/** Quotes are priced for the next quarter unless Costing picks another. */
+const DEFAULT_PERIOD = nextQuarter(TODAY);
 const PART_SLOTS: PartSlot[] = ['ctlIdu', 'ctlOdu', 'cp', 'ifm', 'ofm', 'eev', 'rv', 'svc'];
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_TEXT;
 const own = <T extends object>(o: T, k: unknown): k is keyof T => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
@@ -175,6 +178,27 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
     return g;
   };
   const gOut = (g: CustomerRequest) => viewGroup(g, me());
+  /** Impact of one adjustment over the brand models: per-set change and the total at forecast volume. */
+  const impactOf = (a: PriceAdjustment): AdjustmentImpact => {
+    const c = DB.critical.find((x) => x.id === a.component);
+    const rule: AdjustRule[] = c ? [{ id: a.id, label: c.label, slots: a.pc ? [] : c.slots, ...(a.pc ? { pc: a.pc } : c.pc ? { pc: c.pc } : {}), unit: a.unit, value: (a.dir === 'up' ? 1 : -1) * a.amount }] : [];
+    const snap = Object.fromEntries(COMMODITIES.map((x) => [x.code, x.q3])) as RateSnapshot;
+    const cpLines = DB.prLines.filter((l) => l.pc.startsWith('CMP-'));
+    const ctx = { snap, lpp: SAP_LPP, features: DB.featurePrices, pr: cpLines.length ? ratesFor(cpLines) : undefined };
+    const rows: ImpactRow[] = [];
+    if (rule.length) MODELS.filter((m) => m.brand !== 'Amber CBU').forEach((m) => {
+      const inp = modelInput(m);
+      const with_ = quote(inp, { ...ctx, adj: rule });
+      const lines = [...with_.lines.filter((l) => l.adj), ...with_.partRows.filter((p) => p.adj)];
+      if (!lines.length) return;
+      const base = lines.reduce((s2, l) => s2 + (l.adj!.base * ('qty' in l ? (l as { qty: number }).qty : 1)), 0);
+      const perSet = with_.material - quote(inp, ctx).material;
+      const volume = volumeOf(m.id);
+      rows.push({ model: m.id, code: m.code, brand: m.brand, base, perSet, volume, total: perSet * volume });
+    });
+    rows.sort((x, y) => Math.abs(y.total) - Math.abs(x.total));
+    return { id: a.id, models: rows.length, perSet: rows.length ? rows.reduce((s2, r) => s2 + r.perSet, 0) / rows.length : 0, total: rows.reduce((s2, r) => s2 + r.total, 0), rows };
+  };
   const mdmState = () => {
     const use = usage(allModels());
     return { lists: DB.mdm, critical: DB.critical, usage: Object.fromEntries([...use.entries()].map(([k, v]) => [k, v.length])) };
@@ -735,14 +759,18 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         if (payload.prQuarter && !qs.includes(payload.prQuarter)) throw new ApiError(400, 'Unknown PR quarter ' + String(payload.prQuarter).slice(0, 20));
         const prQuarter = payload.prQuarter || qs[qs.length - 1];
         const pr = cpLines.length ? ratesFor(cpLines, prQuarter) : undefined;
-        const q = quote(input, { snap, lpp, features, pr }, { priceMode });
+        // "Price for" period: the server applies its own active critical-component adjustments and freezes them.
+        const period = payload.period == null || payload.period === '' ? DEFAULT_PERIOD : String(payload.period);
+        if (!pricePeriods(TODAY).includes(period)) throw new ApiError(400, 'Unknown price-for period ' + period.slice(0, 20));
+        const adj = rulesFor(DB.adjustments, DB.critical, period);
+        const q = quote(input, { snap, lpp, features, pr, adj }, { priceMode });
         if (Math.abs(q.total - payload.total) > 1) throw new ApiError(409, 'The quote changed while you were working (server total ₹' + Math.round(q.total).toLocaleString('en-IN') + '). Reload the workbench and save again.');
         const prev = DB.versions.filter((v) => v.model === r.model);
         const m = modelFind(r.model)!;
         const v: Version = {
           id: 'VER-' + (1100 + DB.versions.length), model: r.model, req: reqId, v: prev.length + 1, quarter: 'Q4 2026', basis: payload.basis,
           on: '2026-11-11', by: u.id, source: payload.source === 'Manual' ? 'Manual' : 'AICM', status: 'DRAFT', note: String(payload.note || '').slice(0, 1000), snap: { ...snap },
-          input, lpp, features, priceMode, ...(pr ? { pr, prQuarter } : {}),
+          input, lpp, features, priceMode, ...(pr ? { pr, prQuarter } : {}), period, adj,
           total: q.total, material: q.material, sentTo: 'sourcing@' + m.brand.toLowerCase().replace(/\s+/g, '') + '.example',
         };
         DB.versions.push(v);
@@ -1067,7 +1095,45 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         const list = buildActivity({ requests: DB.requests.map(out), groups: DB.groups.map(gOut), versions: costs ? DB.versions : [], model: (id) => modelFind(id), costs });
         return filterActivity(list, { brand: typeof f?.brand === 'string' ? f.brand : undefined, model: typeof f?.model === 'string' ? f.model : undefined, from: date(f?.from), to: date(f?.to), kinds }).slice(0, 500);
       }, 220),
-    adjustments: () => notYet(), saveAdjustment: () => notYet(), cancelAdjustment: () => notYet(), markFinal: () => notYet(), reopen: () => notYet(),
+    adjustments: () =>
+      call('GET', '/api/costing/adjustments', () => {
+        allow('adjust:write', 'Price adjustments are Costing only');
+        return { list: DB.adjustments.slice().sort((a, b) => b.t.localeCompare(a.t)), impacts: DB.adjustments.filter((a) => !a.cancelled).map(impactOf) };
+      }, 220),
+
+    saveAdjustment: (input) =>
+      call('POST', '/api/costing/adjustments', () => {
+        const u = allow('adjust:write', 'Only Costing enters price adjustments');
+        const c = DB.critical.find((x) => x.id === input?.component && x.active);
+        if (!c) throw new ApiError(400, 'Pick a component from the Critical components list');
+        const pc = typeof input.pc === 'string' && input.pc.trim() ? input.pc.trim().toUpperCase() : undefined;
+        if (pc && !(own(SAP_LPP, pc) || APPROVED_PARTS.some((p) => p.pc === pc))) throw new ApiError(400, pc + ' is not a known part code');
+        if (pc && c.slots.length && !c.slots.includes(APPROVED_PARTS.find((p) => p.pc === pc)?.slot as PartSlot) && c.pc !== pc) throw new ApiError(400, pc + ' is not a ' + c.label + ' part');
+        if (input.dir !== 'up' && input.dir !== 'down') throw new ApiError(400, 'Choose increase or decrease');
+        if (input.unit !== 'inr' && input.unit !== 'pct') throw new ApiError(400, 'Choose ₹ per unit or %');
+        const amount = Number(input.amount);
+        if (!Number.isFinite(amount) || amount <= 0 || (input.unit === 'pct' ? amount > 100 : amount > 1_000_000)) throw new ApiError(400, input.unit === 'pct' ? 'A percentage is above 0 and up to 100' : 'An amount is above ₹0 and up to ₹10,00,000');
+        if (!isMonth(input.from) || !isMonth(input.to) || input.from > input.to) throw new ApiError(400, 'Effective from and to are months (YYYY-MM), from on or before to');
+        const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
+        if (reason.length < 3 || reason.length > 300) throw new ApiError(400, 'Give a reason (3 to 300 characters)');
+        const a: PriceAdjustment = { id: 'ADJ-' + ++seq, component: c.id, ...(pc ? { pc } : {}), dir: input.dir, unit: input.unit, amount: Math.round(amount * 100) / 100, from: input.from, to: input.to, reason, by: u.id, t: nowStamp() };
+        DB.adjustments.push(a);
+        audit(u.id, 'Price adjustment ' + c.label + (pc ? ' (' + pc + ')' : '') + ' ' + adjText(a), 'Critical components · ' + reason.slice(0, 80), true);
+        return a;
+      }, 220),
+
+    cancelAdjustment: (aid) =>
+      call('POST', '/api/costing/adjustments/' + encodeURIComponent(String(aid).slice(0, 40)) + '/cancel', () => {
+        const u = allow('adjust:write', 'Only Costing cancels price adjustments');
+        const a = DB.adjustments.find((x) => x.id === aid);
+        if (!a) throw new ApiError(404, 'No such adjustment');
+        if (a.cancelled) throw new ApiError(409, 'Already cancelled');
+        a.cancelled = { by: u.id, t: nowStamp() };
+        audit(u.id, 'Cancelled price adjustment ' + (DB.critical.find((c) => c.id === a.component)?.label ?? a.component) + ' ' + adjText(a), 'Critical components', true);
+        return a;
+      }, 200),
+
+    markFinal: () => notYet(), reopen: () => notYet(),
 
     resetDemo: () =>
       call('POST', '/api/admin/reset-demo', () => {

@@ -66,7 +66,7 @@ export function Workbench() {
 }
 
 function Bench({ x }: { x: Request }) {
-  const { data, ctx, snap, mode, basisLabel, refresh, patch } = useSession();
+  const { data, ctx, snap, mode, basisLabel, refresh, patch, pricePeriod, pricePeriods, setPricePeriod } = useSession();
   const toast = useToast();
   const nav = useNavigate();
   const m = model(x.model);
@@ -87,9 +87,10 @@ function Bench({ x }: { x: Request }) {
   const R = c.R;
   const base = refModelById(c.baseModel);
   const iduCh = chassisOf(spec.iduCh, m.idu, IDU_CHASSIS, 'i2'), oduCh = chassisOf(spec.oduCh, m.odu, ODU_CHASSIS, 'A24');
-  const rateTxt = (l: CostLine) => l.type === 'mat' ? `${fmt.n(l.kg, 2)} kg × ${fmt.inr(R[l.m as MatCode], 1)}/kg`
+  const rateTxt = (l: CostLine) => (l.adj ? baseTxt(l) + ' ' + (l.adj.delta < 0 ? '−' : '+') + ' ' + fmt.inr(Math.abs(l.adj.delta)) + ' (' + l.adj.label + ') = ' + fmt.inr(l.cost) : baseTxt(l));
+  const baseTxt = (l: CostLine) => l.type === 'mat' ? `${fmt.n(l.kg, 2)} kg × ${fmt.inr(R[l.m as MatCode], 1)}/kg`
     : l.type === 'cp' ? (l.prRate ? `PR rate ${ctx.prQuarter ?? ''}, ${l.partCode}` : `Landed ${fmt.inr(R.CP)} × ${fmt.n(l.cpFactor ?? 1, 2)}`)
-      : (w.priceMode === 'lpp' ? 'LPP ' : 'SAP avg ') + fmt.inr(w.priceMode === 'lpp' ? l.lpp : l.avg);
+      : (w.priceMode === 'lpp' ? 'LBP ' : 'SAP avg ') + fmt.inr(l.adj ? l.adj.base : w.priceMode === 'lpp' ? l.lpp : l.avg);
   const autoTotal = c.changeRows.filter((r) => r.auto).reduce((a, b) => a + b.effect, 0);
   const manualTotal = c.changeRows.filter((r) => !r.auto).reduce((a, b) => a + b.effect, 0);
   const steps: WaterfallStep[] = [
@@ -106,6 +107,7 @@ function Bench({ x }: { x: Request }) {
   const delta = last ? c.total - last.total : 0;
   const totalW = WEIGHT_KEYS.reduce((a, k) => a + wts[k], 0);
   const estimated = c.lines.filter((l) => l.estimated);
+  const adjLines: { name?: string; adj?: CostLine['adj'] }[] = [...c.lines.filter((l) => l.adj), ...c.partRows.filter((p) => p.adj).map((p) => ({ name: p.desc || p.pc, adj: p.adj }))];
   const unpriced = c.changeRows.filter((r) => !r.priced).length + c.partRows.filter((r) => r.source === 'missing').length;
   const cu = c.self.copper;
 
@@ -153,7 +155,7 @@ function Bench({ x }: { x: Request }) {
       // The server rebuilds the input from the stored request (plus the feature toggles), re-prices it and freezes
       // the rates, LPP and feature prices it used; the total sent here is only checked against its own.
       const v = await api.saveVersion(x.id, {
-        input, snap, lpp: ctx.lpp, features: { ...ctx.features }, priceMode: w.priceMode, total: c.total, material: c.material, prQuarter: ctx.prQuarter,
+        input, snap, lpp: ctx.lpp, features: { ...ctx.features }, priceMode: w.priceMode, total: c.total, material: c.material, prQuarter: ctx.prQuarter, period: pricePeriod,
         source: mode === 'aicm' ? 'AICM' : 'Manual', basis: mode === 'aicm' ? 'Q3-2026' : 'Manual', note,
       });
       await refresh('requests', 'versions', 'audit');
@@ -167,8 +169,12 @@ function Bench({ x }: { x: Request }) {
     <>
       <div className="page-head">
         <div className="t"><div className="crumbs"><Link to="/costing">Costing</Link> / <Link to={'/requests/' + x.id}>{x.id}</Link></div><h1>{m.name}</h1>
-          <p>{spec.model || m.code}. Chassis {IDU_CHASSIS[iduCh].label} and {ODU_CHASSIS[oduCh].label}, priced for {QUARTER_BASIS.quoteFor}.</p></div>
+          <p>{spec.model || m.code}. Chassis {IDU_CHASSIS[iduCh].label} and {ODU_CHASSIS[oduCh].label}, rates basis {QUARTER_BASIS.quoteFor}.</p></div>
         <div className="row-x">
+          <label className="small" htmlFor="wb-period">Price for</label>
+          <select id="wb-period" className="sel" style={{ width: 'auto' }} value={pricePeriod} onChange={(e) => setPricePeriod(e.target.value)}>
+            {pricePeriods.map((p) => <option key={p} value={p}>{p}{p === pricePeriods[1] ? ' (next quarter)' : ''}</option>)}
+          </select>
           <button className="btn" onClick={() => nav('/spec/' + x.id)}>View spec</button>
           <button className="btn" onClick={() => nav('/simulation')}>Simulate rates</button>
           <button className="btn primary" onClick={() => setDrawer(true)}>Save as version {vers.length + 1}</button>
@@ -176,6 +182,7 @@ function Bench({ x }: { x: Request }) {
       </div>
 
       <CostingSpecsCard x={x} c={c} />
+      {adjLines.length ? <div className="note" style={{ marginBottom: 12 }} role="status"><b>Critical-component adjustments for {pricePeriod}:</b> {adjLines.map((l) => l.name + ' ' + (l.adj!.delta < 0 ? '−' : '+') + fmt.inr(Math.abs(l.adj!.delta)) + ' (' + l.adj!.label + ')').join('; ')}. The LBP stays the base; the adjustment is shown separately and saved with the version.</div> : null}
 
       {!base ? <div className="note warn-note" style={{ marginBottom: 12 }}><b>No base model on this spec.</b> The whole chassis is priced from the spec rows, so there are no change points. Ask R&amp;D to pick the Amber CBU base model it was derived from.</div> : null}
       {c.self.missing.length ? <div className="note warn-note" style={{ marginBottom: 12 }} role="status"><b>Priced as zero:</b> {c.self.missing.map(specLabel).join(', ')} {c.self.missing.length > 1 ? 'have' : 'has'} no usable value on the spec{base ? ' or the base model' : ' and there is no base model to borrow from'}. The quote is too low until R&amp;D fills {c.self.missing.length > 1 ? 'them' : 'it'}.</div> : null}
@@ -241,7 +248,7 @@ function Bench({ x }: { x: Request }) {
                       : r.source === 'tentative' ? <div className="small tentative-t"><span className="chip tentative">Tentative</span> {r.priceBy ? person(r.priceBy).name : 'Costing'}{r.priceAt ? ', ' + r.priceAt : ''}</div>
                         : r.source === 'estimate' ? <div className="small warn-t">Estimated from weight</div> : <div className="small muted">LBP from purchase history</div>}</td>
                     <td className="small">{r.make}</td><td className="r num">{r.qty}</td>
-                    <td className={'r' + (r.source === 'tentative' ? ' tentative-cell' : '')}>{r.source === 'lpp' ? <span className="num">LBP {fmt.inr(r.unitPrice)}</span>
+                    <td className={'r' + (r.source === 'tentative' ? ' tentative-cell' : '')}>{r.adj ? <div className="small adj-t">{r.source === 'lpp' ? 'LBP' : 'Base'} {fmt.inr(r.adj.base)} {r.adj.delta < 0 ? '−' : '+'} {fmt.inr(Math.abs(r.adj.delta))} ({r.adj.label})</div> : null}{r.source === 'lpp' ? <span className="num">{r.adj ? '= ' : 'LBP '}{fmt.inr(r.unitPrice)}</span>
                       : <MoneyCell key={r.id + ':' + r.unitPrice + r.source} id={'np-' + r.id} label={'Tentative unit price for ' + (r.desc || r.pc)} value={r.source === 'tentative' ? Math.round(r.unitPrice) : null} placeholder={r.source === 'estimate' ? 'Est. ' + fmt.inr(r.unitPrice) : '₹ tentative'} onCommit={(v) => setPart(r.id, v)} />}</td>
                     <td className="r num">{fmt.inr(r.cost)}</td>
                   </tr>

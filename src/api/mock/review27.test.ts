@@ -414,3 +414,89 @@ describe('new-part pricing', () => {
     expect(cleared.parts.find((p) => p.id === 'NP-A')).not.toHaveProperty('priceBy');
   });
 });
+
+describe('critical components and price adjustments', () => {
+  it('adjustment maths in ₹ and %, the period window, latest-entered wins, never below zero', async () => {
+    const { adjDelta, rulesFor, activeAdjustments, adjText, nextQuarter, covers } = await import('../../domain/adjust');
+    expect(adjDelta(8312, { unit: 'pct', value: 4 })).toBeCloseTo(332.48, 6); // LBP ₹8,312 + 4% = ₹8,644.48
+    expect(adjDelta(8312, { unit: 'inr', value: -150 })).toBe(-150);
+    expect(adjDelta(100, { unit: 'inr', value: -500 })).toBe(-100);
+    expect(nextQuarter('2026-11-30')).toBe('Q1 2027');
+    const a = { id: 'A1', component: 'CC-CP', dir: 'up' as const, unit: 'pct' as const, amount: 4, from: '2027-01', to: '2027-03', reason: 'x', by: 'vivek', t: '2026-11-30 10:00' };
+    expect(adjText(a)).toBe('+4% Jan–Mar 2027');
+    expect(covers(a, 'Q1 2027')).toBe(true);
+    expect(covers(a, 'Q2 2027')).toBe(false);
+    expect(covers({ from: '2027-02', to: '2027-03' }, 'Q1 2027')).toBe(false); // must cover the whole quarter
+    const b = { ...a, id: 'A2', amount: 6, t: '2026-11-30 11:00' };
+    expect(activeAdjustments([a, b], 'Q1 2027').map((x) => x.id)).toEqual(['A2']);
+    expect(activeAdjustments([a, { ...b, cancelled: { by: 'vivek', t: 'x' } }], 'Q1 2027').map((x) => x.id)).toEqual(['A1']);
+    const rules = rulesFor([a], freshDB().critical, 'Q1 2027');
+    expect(rules).toEqual([expect.objectContaining({ slots: ['cp'], unit: 'pct', value: 4 })]);
+  });
+
+  it('the quote shows LBP ± adjustment separately on the line; the LBP stays the base', async () => {
+    const { quote } = await import('../../domain/engine');
+    const { rulesFor } = await import('../../domain/adjust');
+    const { SAP_LPP } = await import('../../domain/seed');
+    const db = freshDB();
+    const r = db.requests.find((x) => x.id === 'REQ-2611-014-M1')!;
+    const ctx = { snap: db.manual, lpp: SAP_LPP, features: FEATURE_PRICES };
+    const adj = rulesFor([{ id: 'A1', component: 'CC-OFM', dir: 'down', unit: 'inr', amount: 50, from: '2027-01', to: '2027-03', reason: 'x', by: 'vivek', t: 't' }], db.critical, 'Q1 2027');
+    const plain = quote({ spec: r.spec, changes: r.changes, parts: r.parts }, ctx);
+    const adjd = quote({ spec: r.spec, changes: r.changes, parts: r.parts }, { ...ctx, adj });
+    const line = adjd.lines.find((l) => l.adj)!;
+    const before = plain.lines.find((l) => l.pc === line.pc)!;
+    expect(line.adj).toMatchObject({ base: before.cost, delta: -50 });
+    expect(line.cost).toBeCloseTo(before.cost - 50, 6);
+    expect(SAP_LPP[line.partCode!].lpp).toBe(before.lpp); // the LBP itself is untouched
+    expect(adjd.material).toBeCloseTo(plain.material - 50, 6);
+    // Change points still add up: base + changes = self.
+    expect(adjd.baseCost + adjd.changeRows.filter((x) => x.auto).reduce((s, x) => s + x.effect, 0)).toBeCloseTo(adjd.self.material, 4);
+  });
+
+  it('Costing adds a compressor +4% Jan–Mar adjustment; impact = models × per set × forecast volume; versions freeze period and adjustments', async () => {
+    const api = mk();
+    await api.login('ritika');
+    await expect(api.adjustments()).rejects.toMatchObject({ status: 403 });
+    await expect(api.saveAdjustment({ component: 'CC-CP', dir: 'up', unit: 'pct', amount: 4, from: '2027-01', to: '2027-03', reason: 'GMCC increase' })).rejects.toMatchObject({ status: 403 });
+    await api.login('vivek');
+    await expect(api.saveAdjustment({ component: 'CC-CP', dir: 'up', unit: 'pct', amount: 140, from: '2027-01', to: '2027-03', reason: 'x y' })).rejects.toMatchObject({ status: 400 });
+    await expect(api.saveAdjustment({ component: 'CC-CP', dir: 'up', unit: 'pct', amount: 4, from: '2027-03', to: '2027-01', reason: 'x y' })).rejects.toMatchObject({ status: 400 });
+    const a = await api.saveAdjustment({ component: 'CC-CP', dir: 'up', unit: 'pct', amount: 4, from: '2027-01', to: '2027-03', reason: 'GMCC increase notified' });
+    const st = await api.adjustments();
+    const im = st.impacts.find((i) => i.id === a.id)!;
+    const { MODELS: all, volumeOf } = await import('../../domain/seed');
+    expect(im.models).toBe(all.filter((m) => m.brand !== 'Amber CBU').length); // every brand model has a compressor
+    im.rows.forEach((r) => { expect(r.perSet).toBeCloseTo(r.base * 0.04, 4); expect(r.total).toBeCloseTo(r.perSet * volumeOf(r.model), 2); });
+    expect(im.total).toBeCloseTo(im.rows.reduce((s, r) => s + r.total, 0), 2);
+    // A version priced for Q1 2027 freezes the period and the adjustment; Q4 2026 has none.
+    const id = 'REQ-2611-017-M1';
+    const v1 = await saveAtServerTotal(api, id, { period: 'Q1 2027' });
+    expect(v1.period).toBe('Q1 2027');
+    expect(v1.adj).toEqual([expect.objectContaining({ id: a.id, unit: 'pct', value: 4 })]);
+    const v2 = await saveAtServerTotal(api, id, { period: 'Q4 2026' });
+    expect(v2.adj).toEqual([]);
+    expect(v1.total).toBeGreaterThan(v2.total);
+    await expect(api.saveVersion(id, { ...{ input: v2.input, snap: v2.snap, lpp: {}, features: FEATURE_PRICES, priceMode: 'lpp', material: 1, source: 'AICM', basis: 'Q3-2026', note: '' }, total: v2.total, period: 'Q9 2030' })).rejects.toMatchObject({ status: 400 });
+    // History kept: cancel, never delete.
+    await api.cancelAdjustment(a.id);
+    expect((await api.adjustments()).list.find((x) => x.id === a.id)!.cancelled?.by).toBe('vivek');
+    expect((await api.audit()).some((e) => e.costing && /Price adjustment Compressor/.test(e.a))).toBe(true);
+    await api.login('rahul');
+    expect((await api.audit()).some((e) => /adjustment/i.test(e.a))).toBe(false);
+  });
+
+  it('critical components: Costing adds and removes; one with live adjustments cannot be removed', async () => {
+    const api = mk();
+    await api.login('vivek');
+    let st = await api.saveCritical({ label: 'EEV', slots: ['eev'] });
+    expect(st.critical.map((c) => c.label)).toContain('EEV');
+    const eev = st.critical.find((c) => c.label === 'EEV')!;
+    await api.saveAdjustment({ component: eev.id, dir: 'down', unit: 'inr', amount: 20, from: '2027-01', to: '2027-03', reason: 'New supplier' });
+    await expect(api.removeCritical(eev.id)).rejects.toMatchObject({ status: 409 });
+    st = await api.removeCritical('CC-CTL');
+    expect(st.critical.map((c) => c.id)).not.toContain('CC-CTL');
+    await api.login('ritika');
+    await expect(api.saveCritical({ label: 'X', slots: ['svc'] })).rejects.toMatchObject({ status: 403 });
+  });
+});

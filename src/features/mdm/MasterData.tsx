@@ -20,7 +20,7 @@ export function MasterData() {
   const u = useUser();
   const { data, refresh } = useSession();
   const [tab, setTab] = useUiState<Tab>('mdmTab', () => 'criteria');
-  const state = useLoad(() => refresh('mdm', 'audit'), []);
+  const state = useLoad(() => (u.role === 'costing' ? refresh('mdm', 'audit', 'adj') : refresh('mdm', 'audit')), []);
   const edit = can(u.role, 'mdm:write');
   const tabs: [Tab, string][] = [['criteria', 'Criteria lists'], ['critical', 'Critical components'], ...(u.role === 'costing' ? [['adjust', 'Price adjustments'] as [Tab, string]] : [])];
   const cur = tabs.some(([k]) => k === tab) ? tab : 'criteria';

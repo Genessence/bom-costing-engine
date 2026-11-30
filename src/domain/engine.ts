@@ -2,12 +2,13 @@
    Quote = base model (chassis engine on the base model's spec)
          + change points (geometry deltas worked out by the engine, plus Costing's entries for manual rows)
          + new parts + "With cost impact" feature adders, then overheads, contingency and margin. */
+import { adjDelta, ruleFor } from './adjust';
 import { autoCostingSpecs } from './costingSpecs';
 import {
   APPROVED_PARTS, COMMODITIES, FEATURES, IDU_CHASSIS, IDU_LINES, MODELS, NO_COST_FEATURES, ODU_CHASSIS,
   ODU_LINES, OVERHEADS, SAMPLE_22K_SPEC, SPEC_TEMPLATE, featureKey, tonLabel,
 } from './seed';
-import type {
+import type { AdjustRule,
   ApprovedPart, BomLine, ByMaterial, ChangeRow, ChassisResult, CoilCopper, CommodityCode, CostLine, CostResult, FeatureRow,
   FieldDef, Landed, LandedRates, LppMap, MatCode, Model, PartRow, PartSlot, PriceMode, QuoteCtx, QuoteInput, QuoteOptions,
   RateMode, RateSnapshot, Spec, SpecSectionDef, TbdMeta, Weights,
@@ -214,7 +215,7 @@ export const GEOMETRY_KEYS = [
  * Prices one spec on its chassis. Blank or TBD numbers are borrowed from `fallback` (the base model's spec)
  * and listed in `borrowed`, so a half-filled spec still gives an estimate.
  */
-export function chassisCost(spec: Spec, fallback: Spec, R: LandedRates, lpp: LppMap, priceMode: PriceMode = 'lpp', pr?: Record<string, number>): ChassisResult {
+export function chassisCost(spec: Spec, fallback: Spec, R: LandedRates, lpp: LppMap, priceMode: PriceMode = 'lpp', pr?: Record<string, number>, adj?: AdjustRule[]): ChassisResult {
   const borrowed: string[] = [];
   const missing: string[] = [];
   const n = (k: string, len = false): number => {
@@ -265,6 +266,7 @@ export function chassisCost(spec: Spec, fallback: Spec, R: LandedRates, lpp: Lpp
   const weights: Weights = { CU: 0, AL: 0, ST: 0, PL: 0, RF: 0 };
   function add(unit: 'IDU' | 'ODU', l: BomLine, sc: number) {
     let cost = 0, kg = 0, price = 0, avg = 0, estimated = false, partCode: string | undefined, prRate = false;
+    let adjOn: CostLine['adj'];
     if (l.type === 'mat') {
       if (l.from === 'evap') kg = copper.evap.kg;
       else if (l.from === 'cond') kg = copper.cond.kg;
@@ -278,8 +280,10 @@ export function chassisCost(spec: Spec, fallback: Spec, R: LandedRates, lpp: Lpp
       weights[l.m] += kg;
     } else if (l.type === 'cp') {
       if (cpPr != null) { cost = cpPr; prRate = true; } else cost = R.CP * cpFactor!;
-      price = avg = cost;
       partCode = cpPc;
+      const r = ruleFor(adj, 'cp', partCode);
+      if (r) { const d = adjDelta(cost, r); adjOn = { base: cost, delta: d, label: r.label, id: r.id }; cost += d; }
+      price = avg = cost;
       byMat.CP += cost;
     } else {
       if (l.when === 'eev' && !eev) return;
@@ -291,12 +295,14 @@ export function chassisCost(spec: Spec, fallback: Spec, R: LandedRates, lpp: Lpp
       if (rec) { price = rec.lpp; avg = rec.avg; }
       else { price = l.lpp * boScale(sc); avg = l.avg * boScale(sc); estimated = !!l.slot; }
       cost = priceMode === 'avg' ? avg : price;
+      const r = ruleFor(adj, l.slot, partCode);
+      if (r) { const d = adjDelta(cost, r); adjOn = { base: cost, delta: d, label: r.label, id: r.id }; cost += d; }
       byMat.BO += cost;
     }
     lines.push({
       unit, pc: l.pc + '-' + (unit === 'IDU' ? iduCode : oduCode), name: l.name, type: l.type,
       m: l.type === 'mat' ? l.m : undefined, kg, cost, lpp: price, avg, zone: l.zone, from: l.type === 'mat' ? l.from : undefined,
-      estimated, partCode, cpFactor: l.type === 'cp' ? cpFactor : undefined, prRate: prRate || undefined,
+      estimated, partCode, cpFactor: l.type === 'cp' ? cpFactor : undefined, prRate: prRate || undefined, ...(adjOn ? { adj: adjOn } : {}),
     });
   }
   IDU_LINES.forEach((l) => add('IDU', l, s));
@@ -363,8 +369,8 @@ export function quote(input: QuoteInput, ctx: QuoteCtx, opts: QuoteOptions = {})
   const priceMode = opts.priceMode || 'lpp';
   const { id: baseModel, spec: baseSpec } = baseSpecOf(input.spec);
   const spec = input.spec;
-  const base = chassisCost(baseSpec, baseSpec, R, ctx.lpp, priceMode, ctx.pr);
-  const self = chassisCost(spec, baseSpec, R, ctx.lpp, priceMode, ctx.pr);
+  const base = chassisCost(baseSpec, baseSpec, R, ctx.lpp, priceMode, ctx.pr, ctx.adj);
+  const self = chassisCost(spec, baseSpec, R, ctx.lpp, priceMode, ctx.pr, ctx.adj);
 
   // Geometry change points: apply each differing engine key to the base spec in turn; the step is its cost effect.
   const changeRows: ChangeRow[] = [];
@@ -377,7 +383,7 @@ export function quote(input: QuoteInput, ctx: QuoteCtx, opts: QuoteOptions = {})
       // to self − base. A blank/TBD value (borrowed from the base) or "7" vs "7.0" usually moves nothing; such a
       // step is only listed if it does move the cost. A blank part code is listed: it falls back to an estimate.
       cur = { ...cur, [k]: spec[k] ?? '' };
-      const now = chassisCost(cur, baseSpec, R, ctx.lpp, priceMode, ctx.pr).material;
+      const now = chassisCost(cur, baseSpec, R, ctx.lpp, priceMode, ctx.pr, ctx.adj).material;
       const effect = now - prev;
       prev = now;
       const unknown = isBlank(spec[k]) || isTbd(spec[k]) || isTbc(spec[k]);
@@ -402,10 +408,13 @@ export function quote(input: QuoteInput, ctx: QuoteCtx, opts: QuoteOptions = {})
     const hasSet = set != null && Number.isFinite(set);
     const mat = p.material ? MATERIAL_CODE[p.material] : undefined;
     const est = !rec && !hasSet && mat && p.weight != null && p.weight > 0 ? p.weight * R[mat] : null;
-    const unitPrice = rec ? (priceMode === 'avg' ? rec.avg : rec.lpp) : hasSet ? set! : est ?? 0;
+    let unitPrice = rec ? (priceMode === 'avg' ? rec.avg : rec.lpp) : hasSet ? set! : est ?? 0;
     const source: PartRow['source'] = rec ? 'lpp' : hasSet ? 'tentative' : est != null ? 'estimate' : 'missing';
     const qty = Number.isFinite(p.qty) && p.qty > 0 ? p.qty : 1;
-    return { ...p, qty, unitPrice, cost: unitPrice * qty, source };
+    const r = ruleFor(ctx.adj, undefined, p.pc || undefined);
+    let adj: PartRow['adj'];
+    if (r && unitPrice > 0) { const d = adjDelta(unitPrice, r); adj = { base: unitPrice, delta: d, label: r.label, id: r.id }; unitPrice += d; }
+    return { ...p, qty, unitPrice, cost: unitPrice * qty, source, ...(adj ? { adj } : {}) };
   });
   const partsTotal = partRows.reduce((a, b) => a + b.cost, 0);
 
