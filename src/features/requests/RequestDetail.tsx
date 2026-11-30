@@ -11,6 +11,7 @@ import { IDU_CHASSIS, ODU_CHASSIS, TEAMS } from '../../domain/seed';
 import type { CustomerRequest, Request } from '../../domain/types';
 import { downloadAttachment, sizeText } from '../../lib/files';
 import { AddModelsDrawer } from './AddModels';
+import { ReopenPanel } from './Reopen';
 import { seesCosts } from '../../domain/permissions';
 import { ActivityPanel } from '../../components/ActivityFeed';
 import { useUiState } from '../../state/uiMemory';
@@ -272,6 +273,7 @@ function Detail({ x, multi }: { x: Request; multi: boolean }) {
       <div className="grid g-main">
         <div className="grid" style={{ alignContent: 'start' }}>
           {action}
+          <ReopenPanel x={x} />
           <div className="panel"><div className="panel-h"><h3>Request details</h3></div><div className="panel-b" style={{ overflowX: 'auto' }}><table className="tbl"><tbody>
             <tr><td className="muted">Customer / brand</td><td><BrandDot b={m.brand} /></td><td className="muted">Model code</td><td><b>{m.code}</b></td></tr>
             <tr><td className="muted">Chassis</td><td>{IDU_CHASSIS[x.spec.iduCh]?.label ?? x.spec.iduCh}<br />{ODU_CHASSIS[x.spec.oduCh]?.label ?? x.spec.oduCh}</td><td className="muted">Capacity</td><td>{x.spec.model || m.k} · {x.spec.ton} · {x.spec.star} · ISEER {x.spec.iseer || '—'}</td></tr>

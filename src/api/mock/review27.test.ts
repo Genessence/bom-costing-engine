@@ -526,3 +526,96 @@ describe('versions shared with the customer, customer-approved final', () => {
     expect(JSON.stringify(act)).not.toMatch(/₹/);
   });
 });
+
+describe('reopen for customer changes', () => {
+  const mailPdf = { name: 'Customer mail.pdf', type: 'application/pdf', dataUrl: 'data:application/pdf;base64,' + btoa('%PDF-1.4 target 30500') };
+  it('allowed for R&D (engineer or head) and Costing, 403 for the KAM; target cost redacted for the KAM and R&D', async () => {
+    const api = mk();
+    const id = 'REQ-2611-014-M1'; // SENT, shared, Ritika's, Navdeep's
+    await api.login('rahul');
+    await expect(api.reopen(id, { reason: 'spec', notes: 'x' })).rejects.toMatchObject({ status: 403 });
+    await api.login('arjun'); // R&D but not on this model
+    await expect(api.reopen(id, { reason: 'spec', notes: 'x' })).rejects.toMatchObject({ status: 403 });
+    await api.login('mahendra'); // another team's head
+    await expect(api.reopen(id, { reason: 'spec', notes: 'x' })).rejects.toMatchObject({ status: 403 });
+    await api.login('ritika');
+    await expect(api.reopen(id, { reason: 'cost', notes: '', targetCost: 30000 })).rejects.toMatchObject({ status: 403 }); // target cost is Costing's
+    const fresh = await newModelAtCosting(api); // a new model never shared with the customer
+    await expect(api.reopen(fresh, { reason: 'spec', notes: 'x' })).rejects.toMatchObject({ status: 409 });
+    await expect(api.reopen(id, { reason: 'other', notes: '' })).rejects.toMatchObject({ status: 400 });
+    const r = await api.reopen(id, { reason: 'cost', notes: 'Customer wants ₹30,500 per set', targetCost: 30500, attachment: mailPdf });
+    expect(r.status).toBe('REOPENED');
+    expect(r.reopens![0]).toMatchObject({ reason: 'cost', targetCost: 30500, fromStatus: 'SENT', by: 'vivek' });
+    const fileId = r.reopens![0].attachment!.id;
+    for (const who of ['rahul', 'ritika', 'navdeep']) {
+      await api.login(who);
+      const seen = (await api.requests()).find((x) => x.id === id)!;
+      expect(seen.status).toBe('REOPENED'); // they see that it happened
+      expect(seen.reopens![0].targetCost).toBeUndefined();
+      expect(seen.reopens![0].attachment).toBeUndefined(); // the mail sits with the target cost
+      expect(JSON.stringify(seen)).not.toMatch(/30,?500/);
+      expect(JSON.stringify(await api.activity({ model: 'M-DK18' }))).not.toMatch(/30,?500|Target/);
+      expect(JSON.stringify(await api.audit())).not.toMatch(/30,?500|target cost/i);
+      await expect(api.file(fileId)).rejects.toMatchObject({ status: 403 });
+      expect((await api.notifications()).some((n) => n.kind === 'reopen' && n.rm === id)).toBe(true);
+    }
+    await api.login('pooja');
+    expect((await api.notifications()).some((n) => n.kind === 'reopen' && n.rm === id)).toBe(true);
+    expect((await api.file(fileId)).meta.name).toBe('Customer mail.pdf');
+    expect((await api.activity({ model: 'M-DK18', kinds: ['reopen'] }))[0].detail).toMatch(/Target ₹30,500/);
+  });
+
+  it('R&D can reopen too (no target cost), and the loop runs: revise → approve → re-cost → new version; old versions stay frozen', async () => {
+    const api = mk();
+    const id = 'REQ-2611-014-M1';
+    await api.login('vivek');
+    const before = (await api.versions()).filter((v) => v.model === 'M-DK18').map((v) => JSON.stringify(v));
+    await api.login('navdeep');
+    expect((await api.reopen(id, { reason: 'spec', notes: 'Customer wants a 4-way valve', attachment: mailPdf })).status).toBe('REOPENED');
+    await api.login('ritika');
+    const att = (await api.requests()).find((x) => x.id === id)!.reopens![0].attachment!;
+    expect((await api.file(att.id)).meta.name).toBe('Customer mail.pdf'); // no target cost on this one: R&D can open it
+    await api.saveSpec(id, { fields: { noise: '38' } });
+    const sub = await api.submitSpec(id);
+    expect(sub.status).toBe('SUBMITTED');
+    const n = sub.revisions.length;
+    await api.login('navdeep');
+    expect((await api.decide(id, true, '')).status).toBe('APPROVED');
+    await api.login('vivek');
+    const mail = (await api.outbox()).find((m) => m.rm === id && m.kind === 'spec-change')!;
+    expect(mail.body).toMatch(new RegExp('Rev ' + n + ' \\(after the reopen'));
+    expect(mail.body).toMatch(/Indoor Noise: .* → 38/);
+    await api.startCosting(id, 'AICM');
+    const v = await saveAtServerTotal(api, id, { period: 'Q1 2027' });
+    expect(v.v).toBe(4);
+    const now = (await api.versions()).filter((x) => x.model === 'M-DK18' && x.v < 4).map((x) => JSON.stringify(x));
+    expect(now).toEqual(before); // previous versions untouched
+    expect((await api.sendMail(v.id, { to: ['buyer@daikin.example'], cc: [] })).shares).toHaveLength(1);
+    expect((await api.markFinal(v.id)).final).toBeTruthy();
+  });
+});
+
+describe('redaction covers every new endpoint', () => {
+  it('KAM and R&D never receive prices, costs or the Costing Specifications from MDM, activity, adjustments, similar models, reopen or files', async () => {
+    const api = mk();
+    await api.login('vivek');
+    await api.saveAdjustment({ component: 'CC-CP', dir: 'up', unit: 'pct', amount: 4, from: '2027-01', to: '2027-03', reason: 'GMCC increase' });
+    await api.reopen('REQ-2611-014-M1', { reason: 'cost', notes: 'Target ₹30,500 per set', targetCost: 30500 });
+    const internal = INTERNAL_KEYS.filter((k) => k !== 'iseer');
+    for (const who of ['rahul', 'ritika', 'navdeep']) {
+      await api.login(who);
+      const blobs: unknown[] = [
+        await api.activity(), await api.customerRequests(), await api.requests(),
+        await api.similarModels({ capacity: valueId('capacity', '18K') }), await api.referenceSpec('M-DK18'), (await api.models()).models,
+      ];
+      if (who !== 'rahul') blobs.push(await api.mdm());
+      const raw = JSON.stringify(blobs);
+      expect(raw, who).not.toMatch(/₹|30,?500|lastQuote|targetCost|"total"|"price"|priceBy|"lpp"/);
+      internal.forEach((k) => expect(raw.includes('"' + k + '"'), who + ' ' + k).toBe(false));
+      await expect(api.adjustments()).rejects.toMatchObject({ status: 403 });
+      await expect(api.versions()).rejects.toMatchObject({ status: 403 });
+      await expect(api.saveAdjustment({ component: 'CC-CP', dir: 'up', unit: 'pct', amount: 1, from: '2027-01', to: '2027-03', reason: 'abc' })).rejects.toMatchObject({ status: 403 });
+      await expect(api.markFinal('VER-1002')).rejects.toMatchObject({ status: 403 });
+    }
+  });
+});

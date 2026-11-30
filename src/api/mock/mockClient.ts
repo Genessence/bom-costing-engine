@@ -12,7 +12,7 @@ import { scoreModels } from '../../domain/similar';
 import { adjText, isMonth, nextQuarter, pricePeriods, rulesFor } from '../../domain/adjust';
 import { ACTIVITY_KINDS, buildActivity, filterActivity } from '../../domain/activity';
 import { isIsoDate } from '../../domain/timeline';
-import type { ApprovedSpec, BrandSummary, ChangePoint, Criteria, PartSlot, CustomerRequest, FeatureKey, FileMeta, LppMap, Milestone, Model, NewPart, Notification, OutboxMail, Person, PicSlot, Priority, AdjustRule, PriceAdjustment, RateSnapshot, Remark, Request, Scenario, SimilarHit, Spec, Version } from '../../domain/types';
+import type { ApprovedSpec, BrandSummary, ChangePoint, Criteria, PartSlot, CustomerRequest, FeatureKey, FileMeta, LppMap, Milestone, Model, NewPart, Notification, OutboxMail, Person, PicSlot, Priority, AdjustRule, PriceAdjustment, RateSnapshot, Remark, Reopen, Request, Scenario, SimilarHit, Spec, Version } from '../../domain/types';
 import { ApiError, type AdjustmentImpact, type ApiClient, type ImpactRow, type SpecPatch, type UploadFile } from '../client';
 import { tracked } from '../inspector';
 import { getItem, matchPart, searchItems } from '../../domain/itemMaster';
@@ -31,7 +31,6 @@ export interface MockOptions {
 }
 
 const clone = <T,>(v: T): T => structuredClone(v);
-const notYet = (): Promise<never> => Promise.reject(new ApiError(501, 'Not implemented yet'));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function nowStamp(): string {
@@ -75,6 +74,8 @@ function viewFor(r: Request, u: Person, seen?: number): Request {
     // A customer target price in the request note is still a price: only Costing receives it.
     note: r.note.replace(MONEY_TEXT, '[price visible to Costing]'),
     remarks: r.remarks.filter((m) => !m.priv),
+    // The customer's target cost is Costing only; so is a customer mail attached alongside it.
+    ...(r.reopens ? { reopens: r.reopens.map(({ targetCost: _t, ...o }) => ({ ...o, notes: o.notes.replace(MONEY_TEXT, '[price visible to Costing]'), ...(_t != null ? { attachment: undefined } : {}) })) } : {}),
     // Internal rows never leave through the change log, and quoted prices / customer emails stay with Costing.
     specLog: r.specLog.filter((l) => !INTERNAL.has(l.k)),
     hist: r.hist.map((h) => (h.n && MONEY_NOTE.test(h.n) ? { ...h, n: 'Details visible to the costing team' } : h)),
@@ -383,8 +384,10 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         if (!f) throw new ApiError(404, 'No such file');
         const g = DB.groups.find((x) => x.attachment?.id === fid);
         const r = DB.requests.find((x) => x.reopens?.some((o) => o.attachment?.id === fid));
+        // A customer mail attached to a reopen that carries a target cost may state that cost: Costing only.
+        const priced = !!r?.reopens?.some((o) => o.attachment?.id === fid && o.targetCost != null);
         const onIt = (kam?: string, lead?: string | null, eng?: string | null) => u.id === kam || u.id === lead || u.id === eng;
-        const ok = u.role === 'costing' || (g && (onIt(g.kam, g.lead, g.assignee) || TEAMS.find((t) => t.head === g.lead)?.members.includes(u.id))) || (r && onIt(r.kam, r.lead, r.assignee));
+        const ok = u.role === 'costing' || (g && (onIt(g.kam, g.lead, g.assignee) || TEAMS.find((t) => t.head === g.lead)?.members.includes(u.id))) || (r && !priced && onIt(r.kam, r.lead, r.assignee));
         if (!ok) throw new ApiError(403, 'Only people on the request can open its attachments');
         return f;
       }, 200),
@@ -1153,7 +1156,39 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         return v;
       }, 220),
 
-    reopen: () => notYet(),
+    reopen: (id, input) =>
+      call('POST', '/api/requests/' + id + '/reopen', () => {
+        const u = allow('request:reopen', 'Only R&D (the engineer or the head) and Costing can reopen a model');
+        const r = req(id);
+        if (u.role === 'rnd' && r.assignee !== u.id) throw new ApiError(403, 'Only the engineer on this model can reopen it');
+        if (u.role === 'lead' && !isHeadOf(u, r)) throw new ApiError(403, 'Only this request\'s R&D head can reopen it');
+        needStatus(r, COSTABLE_STATUSES, 'reopen');
+        if (!DB.versions.some((v) => v.model === r.model && v.shares?.length)) throw new ApiError(409, 'Only a model whose version was shared with the customer can be reopened');
+        const reason = input?.reason;
+        if (reason !== 'cost' && reason !== 'spec' && reason !== 'other') throw new ApiError(400, 'Pick a reason: cost improvement, spec change or other');
+        const notes = typeof input.notes === 'string' ? input.notes.trim() : '';
+        if (notes.length > 1000) throw new ApiError(400, 'Notes are up to 1000 characters');
+        if (reason === 'other' && !notes) throw new ApiError(400, 'Say what the customer asked for');
+        let targetCost: number | undefined;
+        if (input.targetCost != null) {
+          if (!seesCosts(u.role)) throw new ApiError(403, 'Only Costing enters the customer\'s target cost');
+          const t = Number(input.targetCost);
+          if (!Number.isFinite(t) || t <= 0 || t > 10_000_000) throw new ApiError(400, 'The target cost is a positive amount per set');
+          targetCost = Math.round(t * 100) / 100;
+        }
+        const attachment = input.attachment ? storeFile(checkUpload(input.attachment, MAIL_TYPES, 'customer\'s mail'), u.id) : undefined;
+        const o: Reopen = { id: 'RO-' + ++seq, t: nowStamp(), by: u.id, reason, notes, ...(targetCost != null ? { targetCost } : {}), ...(attachment ? { attachment } : {}), fromStatus: r.status };
+        r.reopens = [...(r.reopens ?? []), o];
+        r.status = 'REOPENED';
+        const why = { cost: 'cost improvement', spec: 'spec change', other: 'other' }[reason];
+        // The timeline is seen by every role: no target cost there (and notes are masked for non-Costing on the way out).
+        r.hist.push({ t: o.t, who: u.id, a: 'Reopened for customer changes', n: why + (notes ? ': ' + notes.slice(0, 200) : '') });
+        const to = [r.kam ?? '', r.lead ?? '', r.assignee ?? '', ...COSTING_TEAM].filter((p) => p && p !== u.id && own(PEOPLE, p));
+        notify(to, { kind: 'reopen', title: 'Reopened: ' + modelCode(r), body: u.name + ' reopened it for customer changes (' + why + '). ' + (r.assignee ? PEOPLE[r.assignee].name : 'R&D') + ' revises the spec; previous versions stay frozen.', rm: r.id });
+        audit(u.id, 'Reopened for customer changes (' + why + ')', id);
+        if (targetCost != null) audit(u.id, 'Customer target cost recorded for ' + modelCode(r), id + ' · ₹' + targetCost.toLocaleString('en-IN') + ' per set', true);
+        return out(r);
+      }, 300),
 
     resetDemo: () =>
       call('POST', '/api/admin/reset-demo', () => {

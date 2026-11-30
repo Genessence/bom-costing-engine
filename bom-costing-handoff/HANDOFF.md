@@ -216,6 +216,16 @@ Same architecture: pure logic in `src/domain`, all data through `ApiClient`, rol
 - Each row shows code, brand and name, a ✓/✕ per picked criterion, the score (e.g. 6/7), "BOM exists" and the last costed date. The last quote (version and total) is sent to Costing only; the KAM and R&D never receive it.
 - The engineer ticks several matches: each becomes a new model with that match as its reference (and the picked criteria). "Add a new model with these criteria" adds one with no reference.
 
+### Acceptance checklist: 27 Nov review (click-through)
+R1. Rahul (KAM) logs a request with a PDF attachment and Navdeep as head; no model field. It shows NEW.
+R2. Navdeep allocates it to Ritika; it shows "Awaiting models".
+R3. Ritika opens it → Add models: picks criteria (e.g. 18K, 5-star), sees the top 6 similar models (ticks/crosses, n/m, BOM exists, last costed, no prices), selects 2 (each becomes a model with that reference), adds one brand-new model with no reference; on one spec uses "Fill spec from this model" (cells marked "From reference", confirmation before overwriting); submits each. Costing gets a "Spec change for Costing" email per submit.
+R4. Navdeep approves (the no-reference model too).
+R5. Vivek (Costing): spec fields are read-only (no override on the Costing Specifications card); uses "Request change" on a line (Ritika and Navdeep notified; shows in What changed); enters a tentative price for a new part (amber, who/when, a save gap); in Master data → Price adjustments adds Compressor +4% Jan–Mar 2027 and opens its impact; on the workbench (Price for Q1 2027) the compressor line shows "LBP + 4% = …"; saves a version and sends it (Shared with customer badge + Outbox link).
+R6. Vivek reopens it: Cost improvement, target cost, notes, customer mail.
+R7. Ritika revises (new revision), Navdeep approves, Vivek saves the new version, shares it and marks it Customer approved (final).
+R8. Activity (global screen and the model's tab) and the Brands model page as Vivek (amounts, target) and as Rahul (no prices, no target, shares and final visible).
+
 ## Amber template
 
 Source: `docs/amber/Sample_spec_sheet.xlsx` (not in git: it is Amber's customer file and the repo is public; get it from the team and drop it at that path, and the import tests run automatically, otherwise they are skipped). Amber's "SAC INV Specs" and "Schedule" tabs). Labels are in column B (group) and D (sub-label), values in E. `src/domain/amberXlsx.ts` maps rows ⇄ spec keys; `src/lib/xlsxIo.ts` reads and writes files with SheetJS (loaded on demand).
