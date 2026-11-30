@@ -76,7 +76,7 @@ function viewFor(r: Request, u: Person, seen?: number): Request {
     specLog: r.specLog.filter((l) => !INTERNAL.has(l.k)),
     hist: r.hist.map((h) => (h.n && MONEY_NOTE.test(h.n) ? { ...h, n: 'Details visible to the costing team' } : h)),
     changes: r.changes.map(({ cost: _c, ...c }) => c), // eslint-disable-line @typescript-eslint/no-unused-vars
-    parts: r.parts.map(({ price: _p, ...p }) => p), // eslint-disable-line @typescript-eslint/no-unused-vars
+    parts: r.parts.map(({ price: _p, priceBy: _b, priceAt: _a, ...p }) => p), // eslint-disable-line @typescript-eslint/no-unused-vars
   };
 }
 
@@ -241,7 +241,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
       const m = matchPart({ pc: x.pc.trim(), desc: x.desc.trim() }, (code) => own(SAP_LPP, code));
       const pc = m.pc;
       return {
-        id, pc, match: m.match, matchName: m.matchName, checkedAt: nowStamp(), desc: x.desc.trim(), make: x.make.trim(), qty, price: old && old.pc === pc ? old.price ?? null : null,
+        id, pc, match: m.match, matchName: m.matchName, checkedAt: nowStamp(), desc: x.desc.trim(), make: x.make.trim(), qty, price: old && old.pc === pc ? old.price ?? null : null, ...(old && old.pc === pc && old.price != null && old.priceBy ? { priceBy: old.priceBy, priceAt: old.priceAt } : {}),
         size: (x.size ?? '').trim(), blank: (x.blank ?? '').trim(), weight: x.weight ?? null, material: x.material ?? '',
       };
     });
@@ -467,7 +467,9 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
           const p = r.parts.find((x) => x.id === pid);
           if (!p) throw new ApiError(404, 'No new part ' + pid);
           if (!ok(v, false)) throw new ApiError(400, 'A part price is zero or more');
+          if (v !== null && p.pc && own(SAP_LPP, p.pc)) throw new ApiError(409, p.pc + ' has a last buying price in purchase history, which is used automatically. A tentative price is only for parts without one.');
           p.price = v;
+          if (v === null) { delete p.priceBy; delete p.priceAt; } else { p.priceBy = u.id; p.priceAt = nowStamp(); }
         });
         audit(u.id, 'Priced change points / new parts', id);
         return out(r);
@@ -638,7 +640,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
       const models = seesCosts(u.role) ? list : list.map((m) => ({
         ...m,
         changes: m.changes.map(({ cost: _c, ...c }) => c), // eslint-disable-line @typescript-eslint/no-unused-vars
-        parts: m.parts.map(({ price: _p, ...p }) => p), // eslint-disable-line @typescript-eslint/no-unused-vars
+        parts: m.parts.map(({ price: _p, priceBy: _b, priceAt: _a, ...p }) => p), // eslint-disable-line @typescript-eslint/no-unused-vars
       }));
       return { models, timelines: DB.timelines };
     }, 220),

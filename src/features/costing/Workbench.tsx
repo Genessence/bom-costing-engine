@@ -233,13 +233,16 @@ function Bench({ x }: { x: Request }) {
 
           <div className="panel"><div className="panel-h"><h3>New parts</h3><span className="chip">{c.partRows.length} items</span></div>
             <div className="panel-b" style={{ overflowX: 'auto' }}>
-              <p className="small sub" style={{ marginTop: 0 }}>Priced from SAP LPP by part code. Enter a price when a part has no LPP yet; clear it to go back to LPP. Entries are saved on the request.</p>
+              <p className="small sub" style={{ marginTop: 0 }}>Price order: the last buying price (LBP) when the part code is in purchase history; otherwise a tentative price you enter (shown in amber with who and when, and replaced automatically once an LBP exists); otherwise an estimate from R&amp;D's weight.</p>
               <table className="tbl"><thead><tr><th>Part</th><th>Make</th><th className="r">Qty</th><th className="r">Unit price</th><th className="r">Cost</th></tr></thead><tbody>
                 {c.partRows.map((r) => (
                   <tr key={r.id}>
-                    <td><b>{r.desc || 'Unnamed part'}</b><div className="small muted">{r.pc || 'No part code'}</div>{r.source === 'missing' ? <div className="small warn-t">No LPP: enter a price</div> : r.source === 'tentative' ? <div className="small muted">Price set by Costing</div> : null}</td>
+                    <td><b>{r.desc || 'Unnamed part'}</b><div className="small muted">{r.pc || 'No part code'}</div>{r.source === 'missing' ? <div className="small warn-t">No LBP: enter a tentative price</div>
+                      : r.source === 'tentative' ? <div className="small tentative-t"><span className="chip tentative">Tentative</span> {r.priceBy ? person(r.priceBy).name : 'Costing'}{r.priceAt ? ', ' + r.priceAt : ''}</div>
+                        : r.source === 'estimate' ? <div className="small warn-t">Estimated from weight</div> : <div className="small muted">LBP from purchase history</div>}</td>
                     <td className="small">{r.make}</td><td className="r num">{r.qty}</td>
-                    <td className="r"><MoneyCell key={r.id + ':' + r.unitPrice + r.source} id={'np-' + r.id} label={'Unit price for ' + (r.desc || r.pc)} value={r.source === 'tentative' ? Math.round(r.unitPrice) : null} placeholder={r.source === 'lpp' ? 'LPP ' + fmt.inr(r.unitPrice) : '₹ to enter'} onCommit={(v) => setPart(r.id, v)} /></td>
+                    <td className={'r' + (r.source === 'tentative' ? ' tentative-cell' : '')}>{r.source === 'lpp' ? <span className="num">LBP {fmt.inr(r.unitPrice)}</span>
+                      : <MoneyCell key={r.id + ':' + r.unitPrice + r.source} id={'np-' + r.id} label={'Tentative unit price for ' + (r.desc || r.pc)} value={r.source === 'tentative' ? Math.round(r.unitPrice) : null} placeholder={r.source === 'estimate' ? 'Est. ' + fmt.inr(r.unitPrice) : '₹ tentative'} onCommit={(v) => setPart(r.id, v)} />}</td>
                     <td className="r num">{fmt.inr(r.cost)}</td>
                   </tr>
                 ))}
@@ -353,6 +356,8 @@ function Bench({ x }: { x: Request }) {
           gaps={[
             ...c.changeRows.filter((r) => !r.priced).map((r) => 'Change point "' + (r.label || 'unnamed') + '" has no cost'),
             ...c.partRows.filter((r) => r.source === 'missing').map((r) => 'New part "' + (r.desc || r.pc) + '" has no price'),
+            ...c.partRows.filter((r) => r.source === 'tentative').map((r) => 'New part "' + (r.desc || r.pc) + '" uses a tentative price (' + fmt.inr(r.unitPrice) + ')'),
+            ...c.partRows.filter((r) => r.source === 'estimate').map((r) => 'New part "' + (r.desc || r.pc) + '" is estimated from weight'),
             ...estimated.map((l) => l.name + ': part code missing, estimated'),
             ...c.self.missing.map((k) => specLabel(k) + ': no usable value, priced as zero'),
           ]} />

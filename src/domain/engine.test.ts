@@ -99,13 +99,13 @@ describe('quote = base model + change points + new parts + features + overheads'
     const edited = quoteModel(model('M-DK18'), ctx, { cpCost: { 'CP-PANEL': -300 } });
     expect(edited.material - c.material).toBeCloseTo(-90, 6);
   });
-  it('new parts take the SAP LPP unless Costing sets a price', () => {
+  it('new parts take the last buying price (LBP) first; a price from Costing never replaces it', () => {
     const c = quoteModel(model('M-DK18'), ctx);
     const fas = c.partRows.find((p) => p.pc === 'DK-FAS')!;
     expect(fas.source).toBe('lpp');
     expect(fas.cost).toBe(240);
     const edited = quoteModel(model('M-DK18'), ctx, { partPrice: { 'DK-FAS': 300 } });
-    expect(edited.partsTotal - c.partsTotal).toBeCloseTo(60, 6);
+    expect(edited.partsTotal).toBeCloseTo(c.partsTotal, 6);
   });
   it('toggling a cost-impact feature on the spec adds its adder', () => {
     const inp = modelInput(model('M-VL18'));

@@ -358,3 +358,59 @@ describe('total price on the request', () => {
     }
   });
 });
+
+/** A brand-new model with a new part (not in purchase history) and a known part, approved and at COSTING. */
+async function newModelAtCosting(api: ReturnType<typeof mk>) {
+  await api.login('ritika');
+  const [r] = await api.addModels('REQ-2611-026', [{ criteria: {}, ref: 'M-DK18' }]);
+  await fillLike(api, r.id, 'M-DK18');
+  await api.saveSpec(r.id, { parts: [
+    { id: 'NP-A', pc: 'WIFI-NEW-01', desc: 'Wi-Fi module', make: 'Espressif', qty: 1 },
+    { id: 'NP-B', pc: 'DK-FAS', desc: 'Front panel', make: 'Daikin', qty: 1 },
+  ] });
+  await api.submitSpec(r.id);
+  await api.login('navdeep');
+  await api.decide(r.id, true, '');
+  await api.login('vivek');
+  await api.startCosting(r.id, 'AICM');
+  return r.id;
+}
+
+describe('new-part pricing', () => {
+  it('LBP first, then a tentative price by Costing (with who and when), then an estimate', async () => {
+    const { quote } = await import('../../domain/engine');
+    const { SAP_LPP } = await import('../../domain/seed');
+    const db = freshDB();
+    const spec = db.requests.find((x) => x.id === 'REQ-2611-014-M1')!.spec;
+    const ctx = { snap: db.manual, lpp: SAP_LPP, features: FEATURE_PRICES };
+    const parts = [
+      { id: 'a', pc: 'DK-FAS', desc: 'Known, with a tentative too', make: '', qty: 1, price: 1 },
+      { id: 'b', pc: 'NEW-1', desc: 'New, tentative', make: '', qty: 2, price: 450 },
+      { id: 'c', pc: 'NEW-2', desc: 'New, weight only', make: '', qty: 1, weight: 0.5, material: 'Copper' as const },
+      { id: 'd', pc: 'NEW-3', desc: 'New, nothing', make: '', qty: 1 },
+    ];
+    const rows = quote({ spec, changes: [], parts }, ctx).partRows;
+    expect(rows.map((r) => r.source)).toEqual(['lpp', 'tentative', 'estimate', 'missing']);
+    expect(rows[0].unitPrice).toBe(SAP_LPP['DK-FAS'].lpp); // the LBP wins over a stale tentative price
+    expect(rows[1].cost).toBe(900);
+    // When an LBP appears for the code, it replaces the tentative price automatically.
+    const later = quote({ spec, changes: [], parts }, { ...ctx, lpp: { ...SAP_LPP, 'NEW-1': { lpp: 500, avg: 480 } as (typeof SAP_LPP)[string] } }).partRows[1];
+    expect(later).toMatchObject({ source: 'lpp', unitPrice: 500 });
+  });
+
+  it('the API takes a tentative price only for a part without an LBP, and records who and when; it is hidden from R&D', async () => {
+    const api = mk();
+    const id = await newModelAtCosting(api);
+    await expect(api.saveCostEntries(id, { partPrice: { 'NP-B': 999 } })).rejects.toMatchObject({ status: 409 });
+    const r = await api.saveCostEntries(id, { partPrice: { 'NP-A': 650 } });
+    expect(r.parts.find((p) => p.id === 'NP-A')).toMatchObject({ price: 650, priceBy: 'vivek' });
+    expect(r.parts.find((p) => p.id === 'NP-A')!.priceAt).toMatch(/^\d{4}-/);
+    await api.login('ritika');
+    const seen = (await api.requests()).find((x) => x.id === id)!.parts.find((p) => p.id === 'NP-A')!;
+    expect(seen).not.toHaveProperty('price');
+    expect(seen).not.toHaveProperty('priceBy');
+    await api.login('vivek');
+    const cleared = await api.saveCostEntries(id, { partPrice: { 'NP-A': null } });
+    expect(cleared.parts.find((p) => p.id === 'NP-A')).not.toHaveProperty('priceBy');
+  });
+});

@@ -613,3 +613,4 @@ body:has(.scrim) .api-pill{right:auto;left:18px}
 .chip-btn.on{background:var(--pine);border-color:var(--pine);color:#fff}
 @media (max-width:720px){.act{grid-template-columns:1fr;gap:4px}}
 .chip.share{background:#E3EEF7;color:#1F4E79}.chip.final{background:var(--pine);color:#fff}
+.chip.tentative{background:#FFF1D6;color:#8A5A00;border:1px solid #F0C870}.tentative-t{color:#8A5A00}.tentative-cell input{background:#FFF7E6;border-color:#F0C870}

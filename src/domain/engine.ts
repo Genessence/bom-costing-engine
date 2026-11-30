@@ -394,14 +394,16 @@ export function quote(input: QuoteInput, ctx: QuoteCtx, opts: QuoteOptions = {})
   const manualTotal = changeRows.filter((r) => !r.auto).reduce((a, b) => a + b.effect, 0);
 
   const partRows: PartRow[] = input.parts.map((p) => {
-    const override = opts.partPrice?.[p.id];
+    // New-part price order: the last buying price (LBP) when the part code is in purchase history; else Costing's
+    // tentative/reference price; else an estimate from R&D's weight × the material's landed rate; else missing.
+    // A tentative price is replaced automatically as soon as an LBP exists for the code.
     const rec = p.pc ? ctx.lpp[p.pc] : undefined;
-    const set = override ?? p.price;
-    // Not in SAP and no price from Costing: estimate from R&D's weight × the material's landed rate (labelled Estimated).
+    const set = opts.partPrice?.[p.id] ?? p.price;
+    const hasSet = set != null && Number.isFinite(set);
     const mat = p.material ? MATERIAL_CODE[p.material] : undefined;
-    const est = !rec && (set == null || !Number.isFinite(set)) && mat && p.weight != null && p.weight > 0 ? p.weight * R[mat] : null;
-    const unitPrice = set != null && Number.isFinite(set) ? set : rec ? (priceMode === 'avg' ? rec.avg : rec.lpp) : est ?? 0;
-    const source: PartRow['source'] = set != null && Number.isFinite(set) ? 'tentative' : rec ? 'lpp' : est != null ? 'estimate' : 'missing';
+    const est = !rec && !hasSet && mat && p.weight != null && p.weight > 0 ? p.weight * R[mat] : null;
+    const unitPrice = rec ? (priceMode === 'avg' ? rec.avg : rec.lpp) : hasSet ? set! : est ?? 0;
+    const source: PartRow['source'] = rec ? 'lpp' : hasSet ? 'tentative' : est != null ? 'estimate' : 'missing';
     const qty = Number.isFinite(p.qty) && p.qty > 0 ? p.qty : 1;
     return { ...p, qty, unitPrice, cost: unitPrice * qty, source };
   });
