@@ -269,7 +269,7 @@ function Detail({ x, multi }: { x: Request; multi: boolean }) {
         <button role="tab" id={'dt-act-' + x.id} aria-selected={tab === 'activity'} aria-controls={'dp-' + x.id} className={tab === 'activity' ? 'on' : ''} onClick={() => setTab('activity')}>Activity</button>
       </div>
       <div id={'dp-' + x.id} role="tabpanel" aria-labelledby={(tab === 'overview' ? 'dt-ov-' : 'dt-act-') + x.id}>
-      {tab === 'activity' ? <ActivityPanel filter={{ model: x.model }} title={'Activity for ' + m.code} /> : (
+      {tab === 'activity' ? <ActivityPanel filter={{ model: x.model, group: x.group }} title={'Activity for ' + m.code} /> : (
       <div className="grid g-main">
         <div className="grid" style={{ alignContent: 'start' }}>
           {action}

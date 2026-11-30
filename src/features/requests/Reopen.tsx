@@ -39,7 +39,7 @@ export function ReopenPanel({ x }: { x: Request }) {
       await api.reopen(x.id, { reason, notes, targetCost: costs && target.trim() ? Number(target.replace(/[₹,\s]/g, '')) : null, attachment: file });
       await refresh('requests', 'versions', 'audit', 'notifs');
       toast('Reopened. ' + (x.assignee ? person(x.assignee).name : 'R&D') + ', the head, the KAM and Costing have been notified. Previous versions stay frozen.');
-      setOpen(false);
+      setOpen(false); setNotes(''); setTarget(''); setFile(null); setReason('spec');
     } catch (e) { toast((e as Error).message, true); }
     setBusy(false);
   };
@@ -56,7 +56,7 @@ export function ReopenPanel({ x }: { x: Request }) {
             {costs ? <div className="field"><label htmlFor="ro-t">Customer's target cost per set <span className="chip warn">Costing only</span></label>
               <input id="ro-t" className="inp" inputMode="decimal" placeholder="₹ e.g. 30,500 (optional)" value={target} onChange={(e) => setTarget(e.target.value)} />
               <span className="small muted">Never shown to R&amp;D or the KAM. A customer mail attached with a target cost is Costing only too.</span></div> : null}
-            <div className="field"><label htmlFor="ro-n">Notes {reason === 'other' ? '' : <span className="muted small">(optional)</span>}</label>
+            <div className="field"><label htmlFor="ro-n">Notes {reason === 'other' ? <span className="small">(required for “Other”)</span> : <span className="muted small">(optional)</span>}</label>
               <textarea id="ro-n" className="inp" rows={3} maxLength={1000} value={notes} placeholder="What the customer asked for" onChange={(e) => setNotes(e.target.value)} /></div>
             <div className="field"><span className="lbl">Customer's mail <span className="muted small">(optional: PDF, image, .eml or .msg up to 1.5 MB)</span></span>
               <input ref={fileRef} id="ro-f" type="file" className="sr-only" accept={MAIL_ACCEPT} onChange={(e) => void pick(e.target.files?.[0])} />

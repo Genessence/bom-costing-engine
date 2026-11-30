@@ -8,7 +8,7 @@ import { CriteriaFields } from '../../components/CriteriaFields';
 import { SimilarTable } from '../../components/SimilarTable';
 import { pickedKeys } from '../../domain/similar';
 import { useSession } from '../../state/session';
-import { MODELS } from '../../domain/seed';
+import { REF_MODELS } from '../../domain/seed';
 import type { Criteria, CustomerRequest, Request, SimilarHit } from '../../domain/types';
 import { useToast } from '../../state/toasts';
 
@@ -16,7 +16,7 @@ interface Draft extends NewModelInput { key: string }
 const uid = () => Math.random().toString(36).slice(2, 8);
 const blank = (): Draft => ({ key: uid(), name: '', code: '', criteria: {}, ref: null });
 /** Existing models with a BOM: the reference can be any of them. */
-const REFS = MODELS.filter((m) => m.id !== 'M-22K5S');
+const REFS = REF_MODELS; // the same list the server accepts
 
 export function AddModelsDrawer({ g, onClose, onAdded }: { g: CustomerRequest; onClose(): void; onAdded(made: Request[]): void }) {
   const toast = useToast();
@@ -46,6 +46,7 @@ export function AddModelsDrawer({ g, onClose, onAdded }: { g: CustomerRequest; o
   };
   const addNew = () => setRows((l) => [...l, { ...blank(), criteria: { ...find } }]);
 
+  const close = () => { if (!rows.length || window.confirm('Discard the ' + rows.length + ' model' + (rows.length > 1 ? 's' : '') + ' you have set up?')) onClose(); };
   const save = async () => {
     setBusy(true);
     try {
@@ -56,18 +57,19 @@ export function AddModelsDrawer({ g, onClose, onAdded }: { g: CustomerRequest; o
   };
 
   return (
-    <Drawer title={'Add models to ' + g.id} onClose={() => { if (!busy) onClose(); }}
+    <Drawer title={'Add models to ' + g.id} onClose={() => { if (!busy) close(); }}
       footer={<div className="row-x"><span className="small muted">{rows.length} model{rows.length > 1 ? 's' : ''} for {g.brand}</span><span className="spacer"></span>
-        <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+        <button className="btn" onClick={close} disabled={busy}>Cancel</button>
         <button className="btn primary" onClick={() => void save()} disabled={busy || !rows.length}>{busyLabel(busy, 'Add ' + rows.length + ' model' + (rows.length > 1 ? 's' : ''), 'Adding')}</button></div>}>
       <p className="small sub" style={{ marginTop: 0 }}>Add each model the customer asked for. A reference model is optional: with one, change points are worked out against it and its spec can be copied in; without one, costing starts from the chassis BOM.</p>
       <section className="finder" aria-labelledby="finder-h">
         <h4 id="finder-h">Find similar existing model</h4>
         <p className="small sub" style={{ marginTop: 0 }}>Pick the new spec's criteria. All are optional; more criteria give better matches. Every model with a BOM is scored and the top 6 shown.</p>
         <CriteriaFields lists={lists} value={find} onChange={setFind} idPrefix="find" compact />
-        <div aria-live="polite" style={{ marginTop: 10 }}>
+        <p className="sr-only" aria-live="polite">{keys.length && !finding ? hits.length + ' similar models found' + (hits[0] ? ', best ' + hits[0].score + ' of ' + keys.length : '') : ''}</p>
+        <div style={{ marginTop: 10 }}>
           {!keys.length ? <p className="small muted" style={{ margin: 0 }}>Pick at least one criterion to see matches.</p>
-            : finding && !hits.length ? <p className="small muted" style={{ margin: 0 }}>Scoring models…</p>
+            : finding ? <p className="small muted" style={{ margin: 0 }}>Scoring models…</p>
               : hits.length ? <SimilarTable hits={hits} keys={keys} selected={picked} onToggle={toggle} caption="Similar existing models" />
                 : <p className="small muted" style={{ margin: 0 }}>No existing model matches any of these criteria. Add it as a new model.</p>}
         </div>

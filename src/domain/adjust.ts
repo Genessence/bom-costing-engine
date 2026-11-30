@@ -45,6 +45,12 @@ export const covers = (a: Pick<PriceAdjustment, 'from' | 'to'>, period: string):
   return !!pm && a.from <= pm[0] && a.to >= pm[1];
 };
 
+/** Whether a from–to window fully covers at least one calendar quarter (otherwise it can never apply). */
+export function coversAnyQuarter(from: string, to: string): boolean {
+  for (let y = Number(from.slice(0, 4)); y <= Number(to.slice(0, 4)); y++) for (let q = 1; q <= 4; q++) if (covers({ from, to }, 'Q' + q + ' ' + y)) return true;
+  return false;
+}
+
 /** Adjustments in force for a period: not cancelled, window covers the period, latest entered per component + part code. */
 export function activeAdjustments(list: PriceAdjustment[], period: string): PriceAdjustment[] {
   const best = new Map<string, PriceAdjustment>();

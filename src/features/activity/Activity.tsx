@@ -38,8 +38,8 @@ export function Activity() {
         </fieldset>
         {any ? <button className="btn sm ghost" onClick={() => setSp(new URLSearchParams(), { replace: true })}>Clear filters</button> : null}
       </div></div>
-      <div className="panel"><div className="panel-h"><h3>{list.length} entr{list.length === 1 ? 'y' : 'ies'}</h3>{list.length >= 500 ? <span className="small muted">Showing the newest 500; narrow the filters.</span> : null}</div>
-        <div className="panel-b" aria-live="polite"><Loaded state={state} text="Loading activity">{() => <ActivityList list={list} empty={any ? 'Nothing matches these filters.' : 'No activity yet.'} />}</Loaded></div></div>
+      <div className="panel"><div className="panel-h"><h3 aria-live="polite">{state.status === 'loading' ? 'Activity' : list.length + ' entr' + (list.length === 1 ? 'y' : 'ies')}</h3>{list.length >= 500 ? <span className="small muted">Showing the newest 500; narrow the filters.</span> : null}</div>
+        <div className="panel-b"><Loaded state={state} text="Loading activity">{() => <ActivityList list={list} empty={any ? 'Nothing matches these filters.' : 'No activity yet.'} />}</Loaded></div></div>
     </>
   );
 }

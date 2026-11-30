@@ -9,7 +9,7 @@ import { COSTING_TEAM, emailOf, FEATURE_PRICES, MODELS } from '../../domain/seed
 import { scoreModels } from '../../domain/similar';
 
 import { prefillSpec } from '../../domain/prefill';
-import { INTERNAL_KEYS, validateSpec } from '../../domain/engine';
+import { INTERNAL_KEYS, splitChange, validateSpec } from '../../domain/engine';
 import { autoCostingSpecs, costingSpecRows } from '../../domain/costingSpecs';
 import { readFileSync } from 'node:fs';
 import type { Request } from '../../domain/types';
@@ -740,5 +740,52 @@ describe('security review fixes', () => {
     await api.reopen('REQ-2611-014-M1', { reason: 'spec', notes: 'x' });
     await expect(api.sendMail('VER-1002', { to: ['buyer@daikin.example'], cc: [] })).rejects.toMatchObject({ status: 409 }); // reopened
     await expect(api.requestSpecChange('REQ-2611-014-M1', { key: 'evWall', text: 'Customer pays 21,500 a unit' })).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+describe('quality review fixes', () => {
+  it('History split counts a price adjustment as rate, not scope', async () => {
+    const api = mk();
+    await api.login('vivek');
+    const id = 'REQ-2611-017-M1';
+    await api.startCosting(id, 'AICM').catch(() => undefined);
+    const v1 = await saveAtServerTotal(api, id, { period: 'Q4 2026' });
+    await api.saveAdjustment({ component: 'CC-CP', dir: 'up', unit: 'pct', amount: 4, from: '2027-01', to: '2027-03', reason: 'GMCC' });
+    const v2 = await saveAtServerTotal(api, id, { period: 'Q1 2027' });
+    expect(v2.adj?.length).toBe(1);
+    expect(v2.total).toBeGreaterThan(v1.total);
+    const split = splitChange(v1, v2);
+    expect(Math.abs(split.scope)).toBeLessThan(1);
+    expect(Math.round(split.rate)).toBe(Math.round(v2.total - v1.total));
+  });
+
+  it('adding models is all-or-nothing: a bad item leaves no orphan model', async () => {
+    const api = mk();
+    await api.login('ritika');
+    await expect(api.addModels('REQ-2611-026', [{ code: 'X1', criteria: {} }, { code: 'bad#', criteria: {} }])).rejects.toMatchObject({ status: 400 });
+    expect((await api.models()).models.some((m) => m.code === 'X1')).toBe(false);
+    expect((await api.addModels('REQ-2611-026', [{ code: 'X1', criteria: {} }]))[0].status).toBe('RND');
+  });
+});
+
+describe('quality review fixes (2)', () => {
+  it('adjustments: a window with no whole quarter is refused; a replaced one has no impact', async () => {
+    const api = mk();
+    await api.login('vivek');
+    await expect(api.saveAdjustment({ component: 'CC-CP', dir: 'up', unit: 'pct', amount: 4, from: '2027-01', to: '2027-02', reason: 'GMCC' })).rejects.toMatchObject({ status: 400 });
+    const old = await api.saveAdjustment({ component: 'CC-CP', dir: 'up', unit: 'pct', amount: 4, from: '2027-01', to: '2027-03', reason: 'GMCC' });
+    const now = await api.saveAdjustment({ component: 'CC-CP', dir: 'up', unit: 'pct', amount: 2, from: '2027-01', to: '2027-03', reason: 'GMCC revised' });
+    const st = await api.adjustments();
+    expect(st.impacts.map((i) => i.id)).toEqual([now.id]);
+    expect(st.list.map((a) => a.id)).toContain(old.id);
+  });
+
+  it("a model's Activity includes its customer request's logged / allocated / models-added events", async () => {
+    const api = mk();
+    await api.login('ritika');
+    const [m] = await api.addModels('REQ-2611-026', [{ criteria: {} }]);
+    const list = await api.activity({ model: m.model, group: 'REQ-2611-026' });
+    expect(list.some((e) => e.kind === 'models')).toBe(true);
+    expect(list.some((e) => e.kind === 'request')).toBe(true);
   });
 });

@@ -33,7 +33,7 @@ export function ActivityPanel({ filter, title = 'Activity', showModel = false }:
   const [list, setList] = useState<ActivityEntry[]>([]);
   const state = useLoad(async () => setList(await api.activity(filter)), [JSON.stringify(filter)]);
   return (
-    <div className="panel"><div className="panel-h"><h3>{title}</h3><span className="chip">{list.length}</span><span className="spacer"></span><Link className="small" to={'/activity?' + new URLSearchParams(Object.entries(filter).filter(([, v]) => typeof v === 'string') as [string, string][]).toString()}>Open in Activity</Link></div>
+    <div className="panel"><div className="panel-h"><h3>{title}</h3>{state.status === 'loading' ? null : <span className="chip">{list.length}</span>}<span className="spacer"></span><Link className="small" to={'/activity?' + new URLSearchParams(Object.entries(filter).filter(([, v]) => typeof v === 'string') as [string, string][]).toString()}>Open in Activity</Link></div>
       <div className="panel-b"><Loaded state={state} text="Loading activity">{() => <ActivityList list={list} showModel={showModel} />}</Loaded></div></div>
   );
 }

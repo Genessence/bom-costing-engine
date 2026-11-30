@@ -229,6 +229,41 @@ Same architecture: pure logic in `src/domain`, all data through `ApiClient`, rol
 - Each row shows code, brand and name, a ✓/✕ per picked criterion, the score (e.g. 6/7), "BOM exists" and the last costed date. The last quote (version and total) is sent to Costing only; the KAM and R&D never receive it.
 - The engineer ticks several matches: each becomes a new model with that match as its reference (and the picked criteria). "Add a new model with these criteria" adds one with no reference.
 
+### 4. Reference model optional, prefill from it
+- The spec's "Reference model (optional)" row lists every existing model with a BOM (`REF_MODELS`). With no reference, change points are not derived and costing starts from the chassis BOM; such a spec can be submitted, approved and costed.
+- "Fill spec from this model" copies the reference's customer rows (`PREFILL_KEYS`, `GET /api/models/:id/spec`, internal rows never sent) into blank cells, each marked "From reference: <code>". If cells are already filled the engineer is asked first ("Overwrite N filled fields?"); the server rejects copied values that differ from the reference, and returns 409 when a filled cell would be overwritten without `overwrite: true`. Editing a copied cell clears its mark.
+
+### 5. Costing cannot edit specs
+- `PUT /api/requests/:id/spec` is R&D only; `PUT /api/requests/:id/spec/internal` is 403 for every role; the Costing Specifications card has no override (values come from the sheet; read-only).
+- Each card line has "Request change": `POST /api/requests/:id/change-requests {key, text}` (Costing only; key must be an editable customer row or the reference; no amounts in the text). It pins a remark to the cell, notifies the engineer and the head, and shows in What changed as "Change requested by Costing on <field>".
+
+### 6. Spec-change email to Costing
+- Every R&D submit (first or later revision, including after a reopen) emails the Costing team (`COSTING_TEAM`) with the revision number and the field changes since the last approved revision ("Spec change for Costing", logged in the Outbox; kind `spec-change`).
+
+### 7. Activity
+- `GET /api/activity?brand&model&from&to&kinds`: requests logged, allocations, models added, revisions, approvals and returns, change requests, costing versions, shares, final marks, reopens. Shown per model (request detail → Activity tab, Brands model page → Activity) and globally at `/activity` (filters in the URL).
+- Amounts, recipients, target costs and costing entries go to Costing only; the KAM and R&D see that things happened. The Brands tab has "Recently costed similar models" (top matches on the model's criteria that have a costed version; last quote for Costing only).
+- The request list and detail show the latest version's total price per set to Costing only.
+
+### 8. New-part pricing
+- New parts are priced in this order: the part code's last buying price (LBP / item master) when it exists (read-only, a price entry is refused with 409), else a tentative price Costing enters (shown in amber with who and when, a save gap until confirmed), else an estimate, else missing.
+
+### 9. Critical components and price adjustments
+- Master data → Critical components (Costing only to edit): a label plus part categories and/or a part code. A component with live adjustments can't be removed or have its scope changed, and an inactive one stops applying.
+- Master data → Price adjustments (Costing only, `GET/POST /api/costing/adjustments`, cancel only, history kept, audit Costing-only): component, optional part code, increase/decrease, ₹ per unit or %, from–to month, reason. The LBP (or PR rate for compressors) stays the base; the adjustment is added on the line and shown ("… + 4% (Compressor …) = …").
+- An adjustment applies to quotes priced for a quarter its window fully covers; for the same component and part code, the most recently entered wins. The workbench has a "Price for" quarter picker (default next quarter, Q1 2027); the version freezes `period` and the adjustments used.
+- Impact view per adjustment: models using it, change per set (material), total at forecast volume.
+
+### 10. Versions shared with the customer, customer-approved final
+- Sending a version (`POST /api/mail/send`) records a share on it; every role sees "Shared with customer" (date, no recipients for non-Costing). Only the latest version can be sent, and only while the model is costed or sent.
+- `POST /api/costing/versions/:id/final` (Costing only): one "Customer approved (final)" version per model, only a shared one; marking another returns 409 asking to replace; with `replace` the mark moves. It shows on the request detail, the Brands model page and in the activity log.
+
+### 11. Reopen for customer changes
+- "Customer changes → Reopen" on the request detail, for the engineer on the model, its R&D head, and Costing (`POST /api/requests/:id/reopen`), when the model has a shared version and is approved/costing/costed/sent. The KAM gets 403 but sees that it happened (status, timeline, activity, notification).
+- Form: reason (cost improvement / spec change / other; "other" needs notes), the customer's target cost (Costing only; 403 from anyone else), notes, an optional customer mail (PDF, image, .eml, .msg; magic-byte checked).
+- Redaction: the target cost never reaches the KAM or R&D; notes are price-masked for them and Costing's notes stay out of the shared timeline; a mail attached by Costing or with a target cost is Costing only.
+- Status becomes "Reopened" (`fromStatus` kept). R&D revises (new revision) → the head approves → Costing re-costs → a new version, which can be shared and marked final. Previous versions stay frozen. The KAM, head, engineer and Costing are notified; the Costing email says "after the reopen".
+
 ### Acceptance checklist: 27 Nov review (click-through)
 R1. Rahul (KAM) logs a request with a PDF attachment and Navdeep as head; no model field. It shows NEW.
 R2. Navdeep allocates it to Ritika; it shows "Awaiting models".
@@ -256,6 +291,7 @@ Source: `docs/amber/Sample_spec_sheet.xlsx` (not in git: it is Amber's customer 
 - Not reproduced: data-validation dropdowns, print setup, comments, and per-character rich text inside a cell.
 
 ### Rules the real backend must keep (from the security review)
+- 27 Nov endpoints: price adjustments, critical-component edits, versions, final marks and target costs are Costing only; versions freeze `period` and `adj` and are never edited; one final version per model; only the latest version can be sent; the target cost and a reopen mail attached by Costing or with a target cost never reach the KAM or R&D; files only to people on the request and Costing; free text (summary, notes, via, hist) is money-masked for non-Costing roles (best effort, regex) and change-request text with amounts is refused; R&D retags only models on its own requests; `addModels` is all-or-nothing.
 - Redact per role on every response: internal `i*` keys (also in `specLog`), change-point `cost`, new-part `price`, `cpFactor`, prices and emails in `hist`.
 - Validate each spec value against its row: listed option, number/TBD/TBC, approved part code for the slot, Amber CBU base model. Wall thickness must be under half the tube OD.
 - Never trust client totals (see versions). Generate row ids server-side and reject duplicates.

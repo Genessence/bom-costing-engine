@@ -9,7 +9,7 @@ import { APPROVED_PARTS, refModelById, COMMODITIES, FEATURES, IDU_CHASSIS, COSTI
 import { CRITERION_KEYS, criterionLabel, findValue, usage, valueId } from '../../domain/criteria';
 import { customModel, defaultCode, defaultName, newModelSpec } from '../../domain/newModel';
 import { scoreModels } from '../../domain/similar';
-import { adjText, isMonth, nextQuarter, pricePeriods, rulesFor } from '../../domain/adjust';
+import { activeAdjustments, adjText, coversAnyQuarter, isMonth, nextQuarter, pricePeriods, rulesFor } from '../../domain/adjust';
 import { ACTIVITY_KINDS, buildActivity, filterActivity } from '../../domain/activity';
 import { isIsoDate } from '../../domain/timeline';
 import type { ApprovedSpec, BrandSummary, ChangePoint, Criteria, PartSlot, CustomerRequest, FeatureKey, FileMeta, LppMap, Milestone, Model, NewPart, Notification, OutboxMail, Person, PicSlot, Priority, AdjustRule, PriceAdjustment, RateSnapshot, Remark, Reopen, Request, Scenario, SimilarHit, Spec, Version } from '../../domain/types';
@@ -135,6 +135,8 @@ export function checkUpload(f: unknown, allowed: Record<string, string>, what: s
 }
 
 const APPROVED_ST = new Set(['APPROVED', 'COSTING', 'COSTED', 'SENT']);
+/** On the Brands page: approved now, or approved before and back in revision (reopened, being revised or re-reviewed). */
+const onBrands = (r: Request) => APPROVED_ST.has(r.status) || (['REOPENED', 'RND', 'SUBMITTED', 'RETURNED'].includes(r.status) && r.hist.some((h) => h.a === 'Approved spec'));
 const approvedOn = (r: Request) => r.hist.filter((h) => h.a === 'Approved spec').pop()?.t ?? r.received;
 
 export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): DB } {
@@ -369,6 +371,8 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         const existing = DB.requests.filter((r) => r.group === g.id);
         if (existing.length + items.length > 20) throw new ApiError(400, 'A request holds up to 20 models');
         const taken = new Set(allModels().map((m) => m.code.toLowerCase()));
+        // All-or-nothing: validate and build every model first, then write.
+        const newModels: Model[] = [];
         const made: Request[] = items.map((it, i) => {
           const criteria = cleanCriteria(it?.criteria ?? {});
           const refId = it?.ref ?? null;
@@ -380,8 +384,8 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
           if (!it.code) { let k = 2; const base = code; while (taken.has(code.toLowerCase())) code = base + '-' + k++; }
           else if (taken.has(code.toLowerCase())) throw new ApiError(409, 'Model code ' + code + ' already exists');
           taken.add(code.toLowerCase());
-          const m = customModel({ id: 'M-R' + ++seq, brand: g.brand, name, code, criteria, ref, lists: DB.mdm });
-          DB.customModels.push(m);
+          const m = customModel({ id: 'M-R' + (seq + i + 1), brand: g.brand, name, code, criteria, ref, lists: DB.mdm });
+          newModels.push(m);
           const n = existing.length + i + 1;
           const r: Request = {
             id: rmId(g.id, n), group: g.id, n, model: m.id, received: g.received, due: g.due, status: 'RND', priority: g.priority, lead: g.lead, assignee: u.id,
@@ -391,6 +395,8 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
           };
           return r;
         });
+        seq += newModels.length;
+        DB.customModels.push(...newModels);
         DB.requests.push(...made);
         g.status = 'ACTIVE';
         g.hist.push({ t: nowStamp(), who: u.id, a: 'Added ' + made.length + ' model' + (made.length > 1 ? 's' : ''), n: made.map(modelCode).join(', ') });
@@ -791,7 +797,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         const m = modelFind(r.model)!;
         const v: Version = {
           id: 'VER-' + (1100 + DB.versions.length), model: r.model, req: reqId, v: prev.length + 1, quarter: 'Q4 2026', basis: payload.basis,
-          on: '2026-11-11', by: u.id, source: payload.source === 'Manual' ? 'Manual' : 'AICM', status: 'DRAFT', note: String(payload.note || '').slice(0, 1000), snap: { ...snap },
+          on: '2026-11-11', t: nowStamp(), by: u.id, source: payload.source === 'Manual' ? 'Manual' : 'AICM', status: 'DRAFT', note: String(payload.note || '').slice(0, 1000), snap: { ...snap },
           input, lpp, features, priceMode, ...(pr ? { pr, prQuarter } : {}), period, adj,
           total: q.total, material: q.material, sentTo: 'sourcing@' + m.brand.toLowerCase().replace(/\s+/g, '') + '.example',
         };
@@ -953,7 +959,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
       allow('brands:read', 'Your role cannot open the brand catalogue');
       const by = new Map<string, BrandSummary>();
       allModels().filter((m) => m.brand !== 'Amber CBU').forEach((m) => {
-        const ap = DB.requests.filter((r) => r.model === m.id && APPROVED_ST.has(r.status));
+        const ap = DB.requests.filter((r) => r.model === m.id && onBrands(r));
         const b = by.get(m.brand) ?? { brand: m.brand, models: [], approved: 0 };
         b.models.push({ id: m.id, code: m.code, name: m.name, series: m.series, approved: ap.length, latest: ap.map(approvedOn).sort().pop() ?? null });
         b.approved += ap.length;
@@ -965,7 +971,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
     brandSpecs: (modelId) => call('GET', '/api/brands/models/' + encodeURIComponent(modelId) + '/specs', () => {
       const u = allow('brands:read', 'Your role cannot open the brand catalogue');
       if (!modelFind(modelId)) throw new ApiError(404, 'No such model');
-      return DB.requests.filter((r) => r.model === modelId && APPROVED_ST.has(r.status)).map((r): ApprovedSpec => {
+      return DB.requests.filter((r) => r.model === modelId && onBrands(r)).map((r): ApprovedSpec => {
         const ok = r.hist.filter((h) => h.a === 'Approved spec').pop();
         const spec: ApprovedSpec = { rm: r.id, group: r.group, approvedOn: approvedOn(r), approvedBy: ok?.who ?? r.lead ?? '', engineer: r.assignee, status: r.status, request: out(r) };
         if (seesCosts(u.role)) {
@@ -1128,12 +1134,14 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         const kinds = Array.isArray(f?.kinds) ? f!.kinds.filter((k) => ACTIVITY_KINDS.some((x) => x.k === k)) : undefined;
         const date = (d: unknown) => (typeof d === 'string' && isIsoDate(d) ? d : undefined);
         const list = buildActivity({ requests: DB.requests.map(out), groups: DB.groups.map(gOut), versions: costs ? DB.versions : [], model: (id) => modelFind(id), costs });
-        return filterActivity(list, { brand: typeof f?.brand === 'string' ? f.brand : undefined, model: typeof f?.model === 'string' ? f.model : undefined, from: date(f?.from), to: date(f?.to), kinds }).slice(0, 500);
+        return filterActivity(list, { brand: typeof f?.brand === 'string' ? f.brand : undefined, model: typeof f?.model === 'string' ? f.model : undefined, group: typeof f?.group === 'string' ? f.group : undefined, from: date(f?.from), to: date(f?.to), kinds }).slice(0, 500);
       }, 220),
     adjustments: () =>
       call('GET', '/api/costing/adjustments', () => {
         allow('adjust:write', 'Price adjustments are Costing only');
-        return { list: DB.adjustments.slice().sort((a, b) => b.t.localeCompare(a.t)), impacts: DB.adjustments.filter((a) => !a.cancelled).map(impactOf) };
+        // Impact only for adjustments that apply to a quarter Costing can price for (not replaced, not expired).
+        const inForce = new Set(pricePeriods(TODAY).flatMap((p) => activeAdjustments(DB.adjustments, p).map((a) => a.id)));
+        return { list: DB.adjustments.slice().sort((a, b) => b.t.localeCompare(a.t)), impacts: DB.adjustments.filter((a) => inForce.has(a.id)).map(impactOf) };
       }, 220),
 
     saveAdjustment: (input) =>
@@ -1149,6 +1157,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         const amount = Number(input.amount);
         if (!Number.isFinite(amount) || amount <= 0 || (input.unit === 'pct' ? amount > 100 : amount > 1_000_000)) throw new ApiError(400, input.unit === 'pct' ? 'A percentage is above 0 and up to 100' : 'An amount is above ₹0 and up to ₹10,00,000');
         if (!isMonth(input.from) || !isMonth(input.to) || input.from > input.to) throw new ApiError(400, 'Effective from and to are months (YYYY-MM), from on or before to');
+        if (!coversAnyQuarter(input.from, input.to)) throw new ApiError(400, 'Quotes are priced by quarter: the window must cover at least one whole quarter (e.g. Jan–Mar)');
         const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
         if (reason.length < 3 || reason.length > 300) throw new ApiError(400, 'Give a reason (3 to 300 characters)');
         const a: PriceAdjustment = { id: 'ADJ-' + ++seq, component: c.id, ...(pc ? { pc } : {}), dir: input.dir, unit: input.unit, amount: Math.round(amount * 100) / 100, from: input.from, to: input.to, reason, by: u.id, t: nowStamp() };

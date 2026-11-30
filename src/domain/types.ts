@@ -313,6 +313,8 @@ export interface SeedVersion {
   quarter: string;
   basis: string;
   on: string;
+  /** When it was saved (date and time), for ordering in the activity log. */
+  t?: string;
   by: string;
   source: VersionSource;
   status: 'SENT' | 'DRAFT';
@@ -453,7 +455,7 @@ export interface ActivityEntry {
   id: string; t: string; who: string; kind: ActivityKind; brand: string; model: string; modelCode: string;
   group: string; rm?: string; title: string; detail?: string; link: string; mailId?: string;
 }
-export interface ActivityFilter { brand?: string; model?: string; from?: string; to?: string; kinds?: ActivityKind[] }
+export interface ActivityFilter { brand?: string; model?: string; /** With `model`: also the request-level events (logged, allocated, models added) of this customer request. */ group?: string; from?: string; to?: string; kinds?: ActivityKind[] }
 
 /* ----- similar-model finder ----- */
 export interface SimilarHit {

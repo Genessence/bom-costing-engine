@@ -449,11 +449,11 @@ export const quoteModel = (m: Model, ctx: QuoteCtx, opts: QuoteOptions = {}) => 
 
 /** Rate effect vs scope effect between two versions: price a's scope at b's rates; the rest is scope. */
 export function splitChange(
-  a: { input: QuoteInput; snap: RateSnapshot; lpp: LppMap; features: QuoteCtx['features']; priceMode: PriceMode; total: number; pr?: Record<string, number> },
-  b: { snap: RateSnapshot; total: number; pr?: Record<string, number> },
+  a: { input: QuoteInput; snap: RateSnapshot; lpp: LppMap; features: QuoteCtx['features']; priceMode: PriceMode; total: number; pr?: Record<string, number>; adj?: AdjustRule[] },
+  b: { snap: RateSnapshot; total: number; pr?: Record<string, number>; adj?: AdjustRule[] },
 ) {
-  // a's scope at b's rates, including b's compressor PR rates, so a PR move counts as rate, not scope.
-  const mid = quote(a.input, { snap: b.snap, lpp: a.lpp, features: a.features, pr: b.pr }, { priceMode: a.priceMode }).total;
+  // a's scope at b's rates: b's compressor PR rates and b's price adjustments count as rate, not scope.
+  const mid = quote(a.input, { snap: b.snap, lpp: a.lpp, features: a.features, pr: b.pr, adj: b.adj }, { priceMode: a.priceMode }).total;
   return { rate: mid - a.total, scope: b.total - mid };
 }
 

@@ -58,19 +58,19 @@ export function buildActivity(a: ActivityInput): ActivityEntry[] {
     a.versions.forEach((v) => {
       const r = a.requests.find((x) => x.id === v.req);
       const base = { brand: a.model(v.model)?.brand ?? '', model: v.model, modelCode: codeOf(v.model), group: r?.group ?? v.req, rm: r?.id };
-      push({ ...base, t: v.on.length > 10 ? v.on : v.on + ' 12:00', who: v.by, kind: 'costing', title: 'Costing v' + v.v + ' saved (' + v.quarter + ')',
+      push({ ...base, t: v.t ?? (v.on.length > 10 ? v.on : v.on + ' 12:00'), who: v.by, kind: 'costing', title: 'Costing v' + v.v + ' saved (' + v.quarter + ')',
         detail: fmt.inr(v.total) + ' per set' + (v.period ? ' · priced for ' + v.period : '') + (v.note ? ' · ' + v.note : ''), link: r ? '/costing/' + r.id : '/history' });
       (v.shares ?? []).forEach((s) => push({ ...base, t: s.t, who: v.by, kind: 'share', title: 'v' + v.v + ' shared with the customer', detail: s.to, link: s.mailId ? '/outbox?mail=' + s.mailId : '/history', mailId: s.mailId }));
       if (v.final && !seen.has(v.id)) { seen.add(v.id); push({ ...base, t: v.final.t, who: v.final.by, kind: 'final', title: 'v' + v.v + ' customer approved (final)', detail: fmt.inr(v.total) + ' per set', link: r ? '/costing/' + r.id : '/history' }); }
     });
   }
-  return out.sort((x, y) => y.t.localeCompare(x.t) || y.id.localeCompare(x.id));
+  return out.sort((x, y) => y.t.localeCompare(x.t) || y.id.localeCompare(x.id, undefined, { numeric: true }));
 }
 
 const REASON: Record<string, string> = { cost: 'cost improvement', spec: 'spec change', other: 'other' };
 
 export function filterActivity(list: ActivityEntry[], f: ActivityFilter = {}): ActivityEntry[] {
-  return list.filter((e) => (!f.brand || e.brand === f.brand) && (!f.model || e.model === f.model)
+  return list.filter((e) => (!f.brand || e.brand === f.brand) && (!f.model || e.model === f.model || (!!f.group && !e.model && e.group === f.group))
     && (!f.from || e.t.slice(0, 10) >= f.from) && (!f.to || e.t.slice(0, 10) <= f.to)
     && (!f.kinds?.length || f.kinds.includes(e.kind)));
 }

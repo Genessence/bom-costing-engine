@@ -5,7 +5,7 @@ import { Fragment, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type AdjustmentImpact } from '../../api';
 import { BrandDot, busyLabel, person } from '../../components/ui';
-import { adjText, covers, nextQuarter, periodMonths } from '../../domain/adjust';
+import { activeAdjustments, adjText, covers, nextQuarter, periodMonths } from '../../domain/adjust';
 import { fmt } from '../../domain/format';
 import { PART_SLOT_NAME, TODAY } from '../../domain/seed';
 import type { PriceAdjustment } from '../../domain/types';
@@ -24,6 +24,7 @@ export function Adjustments() {
   const [f, setF] = useState({ component: crit.find((c) => c.slots.includes('cp'))?.id ?? crit[0]?.id ?? '', pc: '', dir: 'up' as 'up' | 'down', unit: 'pct' as 'inr' | 'pct', amount: '', from: nextFrom, to: nextTo, reason: '' });
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  const [ask, setAsk] = useState<string | null>(null);
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
   const comp = (id: string) => (data.mdm?.critical ?? []).find((c) => c.id === id);
   const impact = (id: string): AdjustmentImpact | undefined => st?.impacts.find((i) => i.id === id);
@@ -41,10 +42,11 @@ export function Adjustments() {
     setBusy(false);
   };
   const cancel = async (a: PriceAdjustment) => {
-    try { await api.cancelAdjustment(a.id); await refresh('adj', 'audit'); toast('Cancelled. It stays in the history.'); }
+    try { await api.cancelAdjustment(a.id); await refresh('adj', 'audit'); setAsk(null); toast('Withdrawn. Quotes saved from now on leave it out; it stays in the history.'); }
     catch (err) { toast((err as Error).message, true); }
   };
   if (!st) return <div className="empty">Loading adjustments…</div>;
+  const inForce = new Set(activeAdjustments(st.list, pricePeriod).map((a) => a.id));
   return (
     <div className="grid" style={{ gap: 16 }}>
       <form className="panel" onSubmit={(e) => void save(e)} aria-labelledby="adj-h">
@@ -69,7 +71,7 @@ export function Adjustments() {
               <input id="adj-r" className="inp" value={f.reason} maxLength={300} placeholder="e.g. GMCC price increase notified for Jan–Mar" onChange={(e) => set({ reason: e.target.value })} /></div>
           </div>
           <div className="row-x" style={{ marginTop: 10, flexWrap: 'wrap' }}>
-            <span className="small muted">Applies to quotes priced for a quarter its window fully covers (quotes are priced for {next} by default). The LBP stays the base.</span><span className="spacer"></span>
+            <span className="small muted">The window must cover whole quarters: it applies to quotes priced for a quarter it fully covers (quotes are priced for {next} by default). The LBP stays the base.</span><span className="spacer"></span>
             <button className="btn primary" disabled={busy || !f.component || !f.amount || !f.reason.trim()}>{busyLabel(busy, 'Save adjustment', 'Saving')}</button>
           </div>
         </div>
@@ -77,13 +79,13 @@ export function Adjustments() {
 
       <div className="panel"><div className="panel-h"><h3>Adjustments and history</h3><span className="chip">{st.list.length}</span><span className="spacer"></span><span className="small muted">Workbench is pricing for {pricePeriod}</span></div>
         <div className="panel-b" style={{ overflowX: 'auto' }}>
-          {st.list.length ? <table className="tbl"><thead><tr><th>Component</th><th>Change</th><th>Reason</th><th>Entered</th><th className="r">Models</th><th className="r">Per set</th><th className="r">At forecast volume</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>
+          {st.list.length ? <table className="tbl"><thead><tr><th>Component</th><th>Change</th><th>Reason</th><th>Entered</th><th className="r">Models</th><th className="r">Per set (material)</th><th className="r">At forecast volume</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>
             {st.list.map((a) => { const im = impact(a.id), c = comp(a.component), on = open === a.id; return (
               <Fragment key={a.id}>
                 <tr className={a.cancelled ? 'inactive-row' : ''}>
                   <td><b>{c?.label ?? a.component}</b>{a.pc ? <div className="small muted">{a.pc}</div> : null}</td>
                   <td><span className={'chip ' + (a.dir === 'up' ? 'up' : 'mint')}>{adjText(a)}</span>
-                    {a.cancelled ? <div className="small muted">Cancelled by {person(a.cancelled.by).name}, {a.cancelled.t}</div> : covers(a, pricePeriod) ? <div className="small cu-t">Applies to {pricePeriod}</div> : null}</td>
+                    {a.cancelled ? <div className="small muted">Cancelled by {person(a.cancelled.by).name}, {a.cancelled.t}</div> : inForce.has(a.id) ? <div className="small cu-t">Applies to {pricePeriod}</div> : covers(a, pricePeriod) ? <div className="small muted">Replaced by a newer adjustment for {pricePeriod}</div> : null}</td>
                   <td className="small">{a.reason}</td>
                   <td className="small">{person(a.by).name}<div className="muted">{a.t}</div></td>
                   <td className="r num">{im ? im.models : '—'}</td>
@@ -91,7 +93,9 @@ export function Adjustments() {
                   <td className="r num">{im ? signed(im.total) : '—'}</td>
                   <td className="r"><span className="row-x" style={{ justifyContent: 'flex-end', gap: 6 }}>
                     {im ? <button className="btn sm ghost" aria-expanded={on} aria-controls={'imp-' + a.id} onClick={() => setOpen(on ? null : a.id)}>Impact<span className="sr-only"> of {c?.label} {adjText(a)}</span></button> : null}
-                    {!a.cancelled ? <button className="btn sm ghost danger-t" onClick={() => void cancel(a)}>Cancel<span className="sr-only"> {c?.label} {adjText(a)}</span></button> : null}
+                    {!a.cancelled && ask !== a.id ? <button className="btn sm ghost danger-t" onClick={() => setAsk(a.id)}>Withdraw<span className="sr-only"> {c?.label} {adjText(a)}</span></button> : null}
+                    {ask === a.id ? <span className="row-x" role="group" aria-label={'Withdraw ' + (c?.label ?? '') + ' ' + adjText(a) + '?'} style={{ gap: 6 }}><span className="small">Withdraw it?</span>
+                      <button className="btn sm danger" autoFocus onClick={() => void cancel(a)}>Withdraw</button><button className="btn sm" onClick={() => setAsk(null)}>Keep</button></span> : null}
                   </span></td>
                 </tr>
                 {on && im ? <tr id={'imp-' + a.id}><td colSpan={8} style={{ background: 'var(--paper-2)' }}>

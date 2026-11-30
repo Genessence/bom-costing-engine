@@ -357,6 +357,7 @@ function Bench({ x }: { x: Request }) {
       {drawer ? (
         <SaveDrawer onClose={() => { if (!saving) setDrawer(false); }} saving={saving} onSave={saveVersion}
           total={c.total} basisLabel={basisLabel} modelName={m.name} reqId={x.id} cu={snap.CU} fx={snap.FX}
+          period={pricePeriod} adjs={(ctx.adj ?? []).map((r) => r.label)}
           scope={`${base ? 'Base ' + base.code : 'No base'}, ${c.changeRows.length} change points, ${c.partRows.length} new parts, ${c.featureRows.length} features`} aicm={mode === 'aicm'}
           gaps={[
             ...c.changeRows.filter((r) => !r.priced).map((r) => 'Change point "' + (r.label || 'unnamed') + '" has no cost'),
@@ -426,9 +427,9 @@ function MoneyCell({ id, label, value, placeholder, autoFocus, suggest, onCommit
   );
 }
 
-function SaveDrawer(p: { onClose(): void; onSave(note: string): void; saving: boolean; total: number; basisLabel: string; modelName: string; reqId: string; cu: number; fx: number; scope: string; aicm: boolean; gaps: string[] }) {
+function SaveDrawer(p: { onClose(): void; onSave(note: string): void; saving: boolean; total: number; basisLabel: string; modelName: string; reqId: string; cu: number; fx: number; scope: string; aicm: boolean; gaps: string[]; period: string; adjs: string[] }) {
   const [ack, setAck] = useState(false);
-  const [note, setNote] = useState('Q4 quote. ' + (p.aicm ? 'Rates from AICM Q3 average.' : 'Manual rates.'));
+  const [note, setNote] = useState(p.period + ' quote. ' + (p.aicm ? 'Rates from AICM Q3 average.' : 'Manual rates.'));
   return (
     <Drawer title="Save costing version" onClose={p.onClose}
       footer={<div className="row-x"><span className="spacer"></span><button className="btn" onClick={p.onClose}>Cancel</button><button className="btn primary" disabled={p.saving || (p.gaps.length > 0 && !ack)} onClick={() => p.onSave(note)}>{busyLabel(p.saving, p.gaps.length ? 'Save with ' + p.gaps.length + ' gap' + (p.gaps.length > 1 ? 's' : '') : 'Save version', 'Saving')}</button></div>}>
@@ -445,6 +446,8 @@ function SaveDrawer(p: { onClose(): void; onSave(note: string): void; saving: bo
         <tr><td className="muted">Request</td><td>{p.reqId}</td></tr>
         <tr><td className="muted">Copper basis</td><td className="num">{fmt.n(p.cu, 2)} USD/MT</td></tr>
         <tr><td className="muted">FX</td><td className="num">{fmt.n(p.fx, 2)}</td></tr>
+        <tr><td className="muted">Priced for</td><td>{p.period}</td></tr>
+        <tr><td className="muted">Price adjustments</td><td>{p.adjs.length ? p.adjs.join('; ') : 'None for this quarter'}</td></tr>
         <tr><td className="muted">Scope</td><td>{p.scope}</td></tr>
       </tbody></table>
       <div className="field"><label htmlFor="verNote">Note for this version</label><textarea className="inp" id="verNote" rows={3} value={note} onChange={(e) => setNote(e.target.value)} /></div>
