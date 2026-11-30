@@ -15,7 +15,7 @@ export function snapshot(r: Pick<Request, 'spec' | 'changes' | 'parts'>, n: numb
   return {
     n, t, by, spec, note,
     changes: r.changes.map(({ cost: _c, ...c }) => c), // eslint-disable-line @typescript-eslint/no-unused-vars
-    parts: r.parts.map(({ price: _p, ...p }) => p), // eslint-disable-line @typescript-eslint/no-unused-vars
+    parts: r.parts.map(({ price: _p, priceBy: _b, priceAt: _a, ...p }) => p), // eslint-disable-line @typescript-eslint/no-unused-vars
   };
 }
 

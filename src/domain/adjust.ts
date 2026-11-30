@@ -60,7 +60,7 @@ export function activeAdjustments(list: PriceAdjustment[], period: string): Pric
 export function rulesFor(list: PriceAdjustment[], critical: CriticalComponent[], period: string): AdjustRule[] {
   return activeAdjustments(list, period).flatMap((a) => {
     const c = critical.find((x) => x.id === a.component);
-    if (!c) return [];
+    if (!c || !c.active) return [];
     const value = (a.dir === 'up' ? 1 : -1) * a.amount;
     return [{ id: a.id, label: c.label + ' ' + adjText(a), slots: a.pc ? [] : c.slots, ...(a.pc ? { pc: a.pc } : c.pc ? { pc: c.pc } : {}), unit: a.unit, value }];
   }).sort((x, y) => (x.pc ? 0 : 1) - (y.pc ? 0 : 1));

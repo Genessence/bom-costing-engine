@@ -687,3 +687,58 @@ describe('final click-through (27 Nov review, steps 1–8)', () => {
     expect(specs[0].quote).toBeUndefined();
   });
 });
+
+describe('security review fixes', () => {
+  const noMoney = /"cost"|"price"|priceBy|priceAt/;
+  it('model criteria saves come back redacted; R&D retags only its own custom models', async () => {
+    const api = mk();
+    await api.login('ritika');
+    await expect(api.saveModelCriteria('M-DK18', {})).rejects.toMatchObject({ status: 403 }); // seeded model
+    await api.login('vivek');
+    expect(JSON.stringify(await api.saveModelCriteria('M-DK18', MODELS.find((m) => m.id === 'M-DK18')!.criteria ?? {}))).toMatch(/"cost"/);
+    const id = await newModelAtCosting(api);
+    const model = (await api.requests()).find((x) => x.id === id)!.model;
+    await api.login('ritika');
+    const m = await api.saveModelCriteria(model, { capacity: valueId('capacity', '18K') });
+    expect(JSON.stringify(m)).not.toMatch(noMoney);
+    await api.login('nikhil');
+    await expect(api.saveModelCriteria(model, {})).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('Costing reopen notes, the request channel and a Costing-attached mail never reach the KAM or R&D', async () => {
+    const api = mk();
+    await api.login('rahul');
+    await expect(api.createRequest({ brand: 'Voltas', summary: 'FY27 range', via: 'Call, target ₹21,500 per set', head: 'navdeep', due: '2026-12-15', priority: 'High' })).rejects.toMatchObject({ status: 400 });
+    const g = await api.createRequest({ brand: 'Voltas', summary: 'FY27 range for 18K units, the customer is aiming for 21,500 per set', head: 'navdeep', due: '2026-12-15', priority: 'High' });
+    await api.login('navdeep');
+    expect(JSON.stringify(await api.notifications())).not.toMatch(/21,?500/);
+    expect(JSON.stringify((await api.customerRequests()).find((x) => x.id === g.id))).not.toMatch(/21,?500/);
+    await api.login('vivek');
+    const mail = { name: 'mail.pdf', type: 'application/pdf', dataUrl: 'data:application/pdf;base64,' + btoa('%PDF-1.4 price') };
+    const r = await api.reopen('REQ-2611-014-M1', { reason: 'cost', notes: 'Customer price 21,500 is too high', attachment: mail });
+    const fid = r.reopens![0].attachment!.id;
+    for (const who of ['rahul', 'ritika']) {
+      await api.login(who);
+      const seen = (await api.requests()).find((x) => x.id === 'REQ-2611-014-M1')!;
+      expect(JSON.stringify(seen), who).not.toMatch(/21,?500/);
+      expect(seen.reopens![0].attachment).toBeUndefined();
+      await expect(api.file(fid)).rejects.toMatchObject({ status: 403 });
+    }
+  });
+
+  it('Admin cannot edit critical components; one with live adjustments keeps its scope; old versions cannot be re-sent', async () => {
+    const api = mk();
+    await api.login('admin');
+    await expect(api.saveCritical({ label: 'X', slots: ['svc'] })).rejects.toMatchObject({ status: 403 });
+    await expect(api.removeCritical('CC-CP')).rejects.toMatchObject({ status: 403 });
+    await api.login('vivek');
+    const cp = (await api.mdm()).critical.find((c) => c.id === 'CC-CP')!;
+    await api.saveAdjustment({ component: 'CC-CP', dir: 'up', unit: 'pct', amount: 4, from: '2027-01', to: '2027-03', reason: 'GMCC' });
+    await expect(api.saveCritical({ ...cp, slots: ['ifm'] })).rejects.toMatchObject({ status: 409 });
+    await expect(api.saveCritical({ ...cp, active: false })).rejects.toMatchObject({ status: 409 });
+    await expect(api.sendMail('VER-1000', { to: ['buyer@daikin.example'], cc: [] })).rejects.toMatchObject({ status: 409 }); // not the latest
+    await api.reopen('REQ-2611-014-M1', { reason: 'spec', notes: 'x' });
+    await expect(api.sendMail('VER-1002', { to: ['buyer@daikin.example'], cc: [] })).rejects.toMatchObject({ status: 409 }); // reopened
+    await expect(api.requestSpecChange('REQ-2611-014-M1', { key: 'evWall', text: 'Customer pays 21,500 a unit' })).rejects.toMatchObject({ status: 400 });
+  });
+});
