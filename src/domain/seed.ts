@@ -8,6 +8,7 @@ import type {
   RoleId, SeedRequest, SeedVersion, Spec, SpecSectionDef, Status, TbdMeta, Team, UnitType,
 } from './types';
 import { ITEM_LPP } from './itemMaster';
+import { criteriaOfModel } from './criteria';
 
 export const COLORS: Record<MatCode, string> = {CU:'#B5622D', AL:'#2F7FC1', PL:'#C79A1E', RF:'#1E9C94', CP:'#8A57A8', ST:'#6E8A2A'};
 export const MAT_NAME: Record<MatCode, string> = {CU:'Copper', AL:'Aluminium', PL:'Plastic', RF:'Refrigerant', CP:'Compressor', ST:'Steel'};
@@ -156,14 +157,16 @@ export const OVERHEADS: Overheads = {assembly:{IDU:420, ODU:610}, freightPct:0.0
 export const BRANDS: string[] = ['Amber CBU','Daikin','Voltas','LG','Hitachi','Panasonic','Whirlpool','Godrej'];
 export const BRAND_TONE: Record<string, string> = {'Amber CBU':'#22564A', Daikin:'#2F7FC1', Voltas:'#4F5FB0', LG:'#8A57A8', Hitachi:'#465650', Panasonic:'#1E9C94', Whirlpool:'#C79A1E', Godrej:'#6E8A2A'};
 
-export const K_TONS: Record<KRating, number> = {'12K':1, '18K':1.5, '22K':2};
-export const tonLabel = (k: KRating) => K_TONS[k].toFixed(1) + 'T';
+export const K_TONS: Record<KRating, number> = {'9K':0.75, '12K':1, '18K':1.5, '22K':2, '24K':2};
+export const tonLabel = (k: KRating) => (k === '9K' ? '0.75' : K_TONS[k].toFixed(1)) + 'T';
+/** Ratings the seeded models (and their coil defaults) use. */
+export type SeedK = '12K' | '18K' | '22K';
 
 /* Default coil and pipe geometry by rating and chassis (demo). The 22K 5S INV sample overrides these with its sheet values. */
 const EV_LEN: Record<string, number> = {i3:700, i2:780, i4:902};
 const CD_LEN: Record<string, string> = {'A20':'760', 'A20-A':'800/800', 'A22+Ext':'860/860', 'A24':'880/880', 'A28':'950/950/950'};
 const CD_ROWS: Record<string, string> = {'A20':'1.5R', 'A20-A':'2.0R', 'A22+Ext':'2.0R', 'A24':'2.0R', 'A28':'3.0R'};
-export function coilFor(k: KRating, star: number, idu: string, odu: string, over: Partial<CoilDefaults> = {}): CoilDefaults {
+export function coilFor(k: SeedK, star: number, idu: string, odu: string, over: Partial<CoilDefaults> = {}): CoilDefaults {
   const five = star >= 5;
   const evHp = ({'12K':14, '18K':16, '22K':18} as const)[k] + (five && k !== '22K' ? 2 : 0);
   const cdHp = ({'12K':30, '18K':40, '22K':46} as const)[k] + (five ? 4 : 0);
@@ -176,11 +179,12 @@ export function coilFor(k: KRating, star: number, idu: string, odu: string, over
   };
 }
 
-interface ModelSeed extends Omit<Model, 'tr' | 'coil' | 'features' | 'changes' | 'parts'> {
+interface ModelSeed extends Omit<Model, 'tr' | 'coil' | 'features' | 'changes' | 'parts' | 'criteria' | 'k'> {
+  k: SeedK;
   features?: FeatureKey[]; changes?: Model['changes']; parts?: NewPart[]; coil?: Partial<CoilDefaults>;
 }
 function mk(s: ModelSeed): Model {
-  return { ...s, tr: K_TONS[s.k], features: s.features ?? [], changes: s.changes ?? [], parts: s.parts ?? [], coil: coilFor(s.k, s.star, s.idu, s.odu, s.coil) };
+  return { ...s, tr: K_TONS[s.k], criteria: criteriaOfModel(s), features: s.features ?? [], changes: s.changes ?? [], parts: s.parts ?? [], coil: coilFor(s.k, s.star, s.idu, s.odu, s.coil) };
 }
 /** Brand-specific new parts (the old exclusive-parts catalogue), priced from SAP LPP. */
 function brandParts(code: string, items: ('FAS' | 'DSP' | 'RMT' | 'CTN' | 'NMP')[]): NewPart[] {
@@ -236,11 +240,11 @@ export const PEOPLE: Record<string, Person> = {
   admin:{id:'admin', name:'IT Admin', role:'admin', title:'System administrator', tone:'#465650'}
 };
 export const ROLES: Record<RoleId, Role> = {
-  kam:{label:'Key Account', can:'Logs customer requests, watches specs live, sees customer-facing sheets only', modules:['home','requests','spec','models','brands','library','outbox']},
-  lead:{label:'R&D Head', can:'Allocates each model to an engineer in the team, approves or returns specs', modules:['home','requests','spec','models','brands','library','outbox']},
-  rnd:{label:'R&D Engineer', can:'Fills the model spec sheet; no access to costing', modules:['home','requests','spec','models','library','outbox']},
-  costing:{label:'Costing', can:'Full costing, commodities, simulation, quotes and sending', modules:['home','requests','spec','models','costing','commodities','simulation','bom','history','brands','library','outbox']},
-  admin:{label:'Admin', can:'Users, roles, permissions and audit trail', modules:['home','requests','models','library','outbox','admin']}
+  kam:{label:'Key Account', can:'Logs customer requests, watches specs live, sees customer-facing sheets only', modules:['home','requests','spec','models','brands','library','activity','outbox']},
+  lead:{label:'R&D Head', can:'Allocates each request to an engineer in the team, approves or returns specs', modules:['home','requests','spec','models','brands','library','activity','mdm','outbox']},
+  rnd:{label:'R&D Engineer', can:'Adds the models to a request and fills their spec sheets; no access to costing', modules:['home','requests','spec','models','library','activity','mdm','outbox']},
+  costing:{label:'Costing', can:'Full costing, commodities, simulation, quotes and sending', modules:['home','requests','spec','models','costing','commodities','simulation','bom','history','brands','library','activity','mdm','outbox']},
+  admin:{label:'Admin', can:'Users, roles, permissions, master data and audit trail', modules:['home','requests','models','library','activity','mdm','outbox','admin']}
 };
 export const LOGIN_CARDS: string[] = ['rahul','navdeep','mahendra','deepa','ritika','vivek','admin'];
 /** Three R&D teams. The KAM routes a request to a head; the head allocates each model to one of the team's engineers. */
@@ -259,9 +263,9 @@ const yn = ['Yes','No'], yno = ['Yes','No','Optional'];
 export const SPEC_TEMPLATE: SpecSectionDef[] = [
   {id:'header', title:'Model', kind:'fields', rows:[
     {k:'year', label:'Model Year', kind:'text', xl:{b:'Model Year'}, hint:'2026-27'},
-    {k:'cat', label:'Model Category', kind:'choice', options:['SAC'], xl:{b:'Model Category'}},
+    {k:'cat', label:'Model Category', kind:'choice', options:['SAC','WAC'], xl:{b:'Model Category'}},
     {k:'model', label:'Model', kind:'text', required:true, xl:{b:'MODEL'}, hint:'22K 5S INV'},
-    {k:'ton', label:'Tonnage', kind:'choice', options:['1.0T','1.5T','2.0T'], required:true, xl:{b:'MODEL Tonnage'}},
+    {k:'ton', label:'Tonnage', kind:'choice', options:['0.75T','1.0T','1.5T','2.0T'], required:true, xl:{b:'MODEL Tonnage'}},
     {k:'star', label:'Star Rating', kind:'choice', options:['3S','4S','5S'], required:true, xl:{b:'Star Rating'}},
     {k:'type', label:'Type', kind:'choice', options:['Inverter Cool only','Inverter Heat & Cool'], required:true, xl:{}},
     {k:'capFL', label:'Cooling Capacity Full Load', unit:'W', kind:'num', required:true, xl:{b:'Cooling Capacity Full load (W)'}},
@@ -416,7 +420,7 @@ export const SEED_REQUESTS: SeedRequest[] = SEED_ROWS.map((r, i) => {
   return { ...r, id: rmId(r.id, n), group: r.id, n };
 });
 export const STATUS: Record<Status, { label: string; step: number }> = {
-  NEW:{label:'New, unallocated', step:0}, ALLOCATED:{label:'Allocated to R&D', step:1}, RND:{label:'R&D filling spec', step:1}, RETURNED:{label:'Returned to R&D', step:1},
+  NEW:{label:'New, unallocated', step:0}, AWAITING:{label:'Awaiting models', step:1}, ALLOCATED:{label:'Allocated to R&D', step:1}, RND:{label:'R&D filling spec', step:1}, RETURNED:{label:'Returned to R&D', step:1}, REOPENED:{label:'Reopened for customer changes', step:1},
   SUBMITTED:{label:'Awaiting head approval', step:2}, APPROVED:{label:'Spec approved', step:3}, COSTING:{label:'Costing in progress', step:4}, COSTED:{label:'Costed, ready to send', step:5}, SENT:{label:'Sent to customer', step:6}
 };
 export const FLOW = ['Request logged','Allocated to R&D','Spec submitted','Spec approved','Costing','Costed','Sent to customer'];
@@ -463,7 +467,7 @@ export const SCHEDULE_DATES: Record<string, string[]> = {
 export const MODULES: { id: ModuleId; label: string }[] = [
   { id: 'home', label: 'Command centre' }, { id: 'requests', label: 'Requests' }, { id: 'spec', label: 'Spec sheets' }, { id: 'models', label: 'Model master' },
   { id: 'costing', label: 'Costing' }, { id: 'commodities', label: 'Commodities' }, { id: 'simulation', label: 'Simulation' }, { id: 'bom', label: 'SAP BOM' },
-  { id: 'history', label: 'Quote history' }, { id: 'brands', label: 'Brands' }, { id: 'library', label: 'Library' }, { id: 'outbox', label: 'Outbox' }, { id: 'admin', label: 'Admin' },
+  { id: 'history', label: 'Quote history' }, { id: 'brands', label: 'Brands' }, { id: 'library', label: 'Library' }, { id: 'activity', label: 'Activity' }, { id: 'mdm', label: 'Master data' }, { id: 'outbox', label: 'Outbox' }, { id: 'admin', label: 'Admin' },
 ];
 export const ZONE_NAME: Record<string, string> = { coil: 'Heat exchanger coil', fan: 'Fan & motor', body: 'Body mouldings', louver: 'Louvers & swing', plate: 'Mounting plate', pcb: 'Electronics', cabinet: 'Cabinet', base: 'Base & mounts', comp: 'Compressor', pipe: 'Piping & refrigerant' };
 export const SIM_KEYS: [CommodityCode, string][] = [['CU', 'Copper'], ['AL', 'Aluminium'], ['FX', 'INR per USD'], ['ST', 'Steel'], ['PL', 'Resin'], ['CP', 'Compressor (PR rate)'], ['RF', 'Refrigerant']];

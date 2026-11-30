@@ -1,7 +1,8 @@
 /* The only door to data. Screens talk to an ApiClient; mock and HTTP implementations share this contract.
    Identity comes from the token returned by login(), never from arguments, so the HTTP client can drop in. */
 import type {
-  ApprovedPart, ApprovedSpec, AuditEvent, BrandSummary, ChangePoint, Chassis, FeaturePrices, LppMap, Milestone, Model, NewPart, Person, PicSlot,
+  ActivityEntry, ActivityFilter, ApprovedPart, ApprovedSpec, AuditEvent, BrandSummary, ChangePoint, Chassis, Criteria, CriterionKey, CriticalComponent,
+  CustomerRequest, FeaturePrices, FileMeta, LppMap, MdmList, Milestone, Model, NewPart, Person, PicSlot, PriceAdjustment, PartSlot, ReopenReason, SimilarHit,
   Notification, OutboxMail, Priority, QuoteInput, RateMode, RateSnapshot, Request, Scenario, SimPct, Spec, TbdMeta, Version, VersionSource, PriceMode,
 } from '../domain/types';
 
@@ -17,8 +18,20 @@ export class ApiError extends Error {
 }
 
 export interface LoginResult { user: Person; token: string }
-/** One customer request can carry several models; each becomes a request-model with its own spec and status. */
-export interface NewRequestInput { models: string[]; head: string; via: string; due: string; priority: Priority; note: string }
+/** A file picked in the browser, sent as a data URL (PDF or Excel for spec sheets; PDF, image or mail for customer mails). */
+export interface UploadFile { name: string; type: string; dataUrl: string }
+/** What the KAM logs: no models. The R&D engineer adds the models after the head allocates the request. */
+export interface NewRequestInput { brand: string; summary: string; via?: string; head: string; due: string; priority: Priority; attachment?: UploadFile | null }
+/** A model the engineer adds to a request. Criteria are Master data value ids; `ref` is an optional reference model with a BOM. */
+export interface NewModelInput { name?: string; code?: string; criteria: Criteria; ref?: string | null }
+export interface ReopenInput { reason: ReopenReason; notes: string; /** Costing only: the customer's target cost per set. */ targetCost?: number | null; attachment?: UploadFile | null }
+export interface MdmState { lists: MdmList[]; critical: CriticalComponent[]; /** value id → number of models using it */ usage: Record<string, number> }
+export interface MdmValueInput { id?: string; label: string; meta?: string; active?: boolean }
+export interface CriticalInput { id?: string; label: string; slots: PartSlot[]; pc?: string; active?: boolean }
+export type AdjustmentInput = Pick<PriceAdjustment, 'component' | 'pc' | 'dir' | 'unit' | 'amount' | 'from' | 'to' | 'reason'>;
+export interface ImpactRow { model: string; code: string; brand: string; base: number; perSet: number; volume: number; total: number }
+export interface AdjustmentImpact { id: string; models: number; perSet: number; total: number; rows: ImpactRow[] }
+export interface AdjustmentState { list: PriceAdjustment[]; impacts: AdjustmentImpact[] }
 export interface CommodityState { mode: RateMode; manual: RateSnapshot; manualFile: string | null; lastSync: string }
 /** Spec edits by R&D. Every part is optional; lists replace the request's lists (costs and prices are kept by row id). */
 export interface SpecPatch {
@@ -31,6 +44,8 @@ export interface CostEntries { cpCost?: Record<string, number | null>; partPrice
 export interface SaveVersionInput {
   /** PR quarter the compressor was priced at ('' or absent = latest). The server prices with its own PR lines. */
   prQuarter?: string;
+  /** Period priced for ("Q1 2027"); the server applies its own critical-component adjustments for it. */
+  period?: string;
   input: QuoteInput;
   snap: RateSnapshot;
   lpp: LppMap;
@@ -50,8 +65,46 @@ export interface ApiClient {
   login(userId: string): Promise<LoginResult>;
   /** GET /api/requests — internal rows, change-point costs and part prices only for Costing */
   requests(): Promise<Request[]>;
-  /** POST /api/requests — returns the new request-models (one per model, ids REQ-…-M1, -M2…) */
-  createRequest(data: NewRequestInput): Promise<Request[]>;
+  /** GET /api/customer-requests — customer requests as logged (models are on the request-models) */
+  customerRequests(): Promise<CustomerRequest[]>;
+  /** POST /api/requests — logs a customer request with no models (KAM, Costing, heads) */
+  createRequest(data: NewRequestInput): Promise<CustomerRequest>;
+  /** PATCH /api/customer-requests/:id/allocate — the request's head allocates it to an engineer in the team */
+  allocateRequest(groupId: string, assignee: string): Promise<CustomerRequest>;
+  /** POST /api/customer-requests/:id/models — the allocated engineer adds models (each gets its own spec, status and costing) */
+  addModels(groupId: string, models: NewModelInput[]): Promise<Request[]>;
+  /** GET /api/files/:id — an attachment (customer spec sheet or mail); people on the request and Costing */
+  file(id: string): Promise<{ meta: FileMeta; dataUrl: string }>;
+  /** GET /api/mdm — criteria lists and critical components (Costing, Admin, R&D heads and engineers) */
+  mdm(): Promise<MdmState>;
+  /** PUT /api/mdm/:key/values — add or edit a value (Costing, Admin); audit-logged */
+  saveMdmValue(key: CriterionKey, v: MdmValueInput): Promise<MdmState>;
+  /** DELETE /api/mdm/:key/values/:id — only a value no model uses (409 otherwise; deactivate it instead) */
+  deleteMdmValue(key: CriterionKey, id: string): Promise<MdmState>;
+  /** PUT /api/mdm/critical — add or edit a critical component (Costing, Admin) */
+  saveCritical(c: CriticalInput): Promise<MdmState>;
+  /** DELETE /api/mdm/critical/:id */
+  removeCritical(id: string): Promise<MdmState>;
+  /** PUT /api/models/:id/criteria — tag a model with criteria (dropdown values only) */
+  saveModelCriteria(modelId: string, criteria: Criteria): Promise<Model>;
+  /** POST /api/models/similar — existing models with a BOM scored by matching criteria; last quote for Costing only */
+  similarModels(criteria: Criteria, opts?: { exclude?: string; costedOnly?: boolean; limit?: number }): Promise<SimilarHit[]>;
+  /** GET /api/models/:id/spec — a reference model's customer spec rows (no internal rows, no prices) */
+  referenceSpec(modelId: string): Promise<Spec>;
+  /** POST /api/requests/:rmId/change-requests — Costing asks R&D to change a spec cell (a pinned remark) */
+  requestSpecChange(id: string, input: { key: string; text: string }): Promise<Request>;
+  /** GET /api/activity — revisions, approvals, costing versions, shares, reopens and remarks; no prices for non-Costing */
+  activity(filter?: ActivityFilter): Promise<ActivityEntry[]>;
+  /** GET /api/costing/adjustments — critical-component price adjustments with their impact (Costing only) */
+  adjustments(): Promise<AdjustmentState>;
+  /** POST /api/costing/adjustments */
+  saveAdjustment(input: AdjustmentInput): Promise<PriceAdjustment>;
+  /** POST /api/costing/adjustments/:id/cancel — stays in the history */
+  cancelAdjustment(id: string): Promise<PriceAdjustment>;
+  /** POST /api/costing/versions/:id/final — "Customer approved (final)"; one per model (409 unless `replace`) */
+  markFinal(versionId: string, replace?: boolean): Promise<Version>;
+  /** POST /api/requests/:rmId/reopen — R&D (engineer or head) and Costing; sends the model back to R&D */
+  reopen(id: string, input: ReopenInput): Promise<Request>;
   /** PATCH /api/requests/:rmId/allocate (the request's R&D head only; engineer must be in the head's team) */
   allocate(id: string, assignee: string): Promise<Request>;
   /** PUT /api/requests/:id/spec (assigned R&D only; writes the spec log) */

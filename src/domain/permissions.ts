@@ -1,6 +1,6 @@
 /* Role → modules and actions. The UI hides what a role can't do; the mock API enforces the same rules (403). */
 import { ROLES } from './seed';
-import type { ModuleId, Person, Request, RoleId } from './types';
+import type { CustomerRequest, ModuleId, Person, Request, RoleId } from './types';
 
 export const canOpen = (role: RoleId, mod: ModuleId | 'customer'): boolean => {
   const m: ModuleId = mod === 'customer' ? 'history' : mod;
@@ -10,7 +10,8 @@ export const canOpen = (role: RoleId, mod: ModuleId | 'customer'): boolean => {
 export type Action =
   | 'request:create' | 'request:allocate' | 'spec:edit' | 'spec:submit' | 'spec:decide' | 'spec:internal'
   | 'costing:read' | 'costing:write' | 'commodities:write' | 'features:write' | 'sap:read' | 'simulation:write'
-  | 'mail:send' | 'timeline:edit' | 'admin:read' | 'brands:read';
+  | 'mail:send' | 'timeline:edit' | 'admin:read' | 'brands:read'
+  | 'request:addModels' | 'mdm:read' | 'mdm:write' | 'model:criteria' | 'adjust:write' | 'version:final' | 'request:reopen' | 'activity:read';
 
 const ACTIONS: Record<Action, RoleId[]> = {
   'request:create': ['kam', 'costing', 'lead'],
@@ -29,12 +30,21 @@ const ACTIONS: Record<Action, RoleId[]> = {
   'timeline:edit': ['lead', 'rnd'],
   'admin:read': ['admin'],
   'brands:read': ['kam', 'lead', 'costing'],
+  'request:addModels': ['rnd'],
+  'mdm:read': ['costing', 'admin', 'lead', 'rnd'],
+  'mdm:write': ['costing', 'admin'],
+  'model:criteria': ['costing', 'admin', 'lead', 'rnd'],
+  'adjust:write': ['costing'],
+  'version:final': ['costing'],
+  // The KAM sees that a model was reopened but cannot reopen it.
+  'request:reopen': ['rnd', 'lead', 'costing'],
+  'activity:read': ['kam', 'lead', 'rnd', 'costing', 'admin'],
 };
 export const can = (role: RoleId, action: Action): boolean => ACTIONS[action].includes(role);
 /** Internal costing rows, change-point costs and new-part prices: Costing only. */
 export const seesCosts = (role: RoleId): boolean => role === 'costing';
 
-export const SPEC_EDITABLE_STATUSES = ['RND', 'ALLOCATED', 'RETURNED'] as const;
+export const SPEC_EDITABLE_STATUSES = ['RND', 'ALLOCATED', 'RETURNED', 'REOPENED'] as const;
 export const COSTABLE_STATUSES = ['APPROVED', 'COSTING', 'COSTED', 'SENT'] as const;
 
 export const canEditSpec = (user: Person, r: Request): boolean =>
@@ -47,6 +57,13 @@ export function queueFor(user: Person, r: Request): boolean {
   if (role === 'rnd') return r.assignee === me && (SPEC_EDITABLE_STATUSES as readonly string[]).includes(r.status);
   if (role === 'costing') return ['APPROVED', 'COSTING', 'COSTED'].includes(r.status);
   if (role === 'kam') return r.status === 'SENT';
+  return false;
+}
+
+/** "Needs your action" for a customer request with no models yet: the head allocates it, the engineer adds the models. */
+export function queueForGroup(user: Person, g: CustomerRequest): boolean {
+  if (user.role === 'lead') return g.lead === user.id && g.status === 'NEW';
+  if (user.role === 'rnd') return g.assignee === user.id && g.status === 'AWAITING';
   return false;
 }
 

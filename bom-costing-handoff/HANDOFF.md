@@ -160,8 +160,8 @@ Other pure logic, each with tests in `src/domain/*.test.ts`:
 
 ## Acceptance checklist (run every scenario before calling it done)
 
-1. Rahul logs a request; it appears as NEW with the team-lead badge count.
-2. Navdeep allocates to Ritika (default selection); status becomes RND.
+1. Rahul logs a request (brand, summary, spec sheet attachment, reply-by, priority, R&D head; no model selection); it appears as NEW with the head's badge count.
+2. Navdeep allocates it to Ritika (default selection); status becomes "Awaiting models". Ritika adds the models; each one is at RND.
 3. Ritika edits ISEER; the field highlights; submitting saves the change, logs it and sets SUBMITTED.
 4. Navdeep returning without a note is blocked; approving sets APPROVED.
 5. Vivek opens the workbench: total, unit drawing zone filter, change-point cost and new-part price edits, feature toggles, adder price edits and the LPP/average toggle all update live; the waterfall shows base → change points → new parts → features → overheads → quote.
@@ -193,6 +193,17 @@ Other pure logic, each with tests in `src/domain/*.test.ts`:
 31. Brands → Voltas → 5 models → approved specs newest first → revisions compare and remarks, as Costing (quote chips) and as Rahul (no ₹ anywhere).
 32. Costing Specifications card on the workbench: Auto/Overridden/TBD chips, jump to source, cost per line; an override is flagged, mismatches show in the completeness panel, and the override is in the audit log for Costing only. Never on the customer sheet, email or export.
 33. Redaction: every endpoint above returns no prices, costs, PR rates, library prices, quote totals or internal rows to KAM, heads, R&D or Admin (tests in `src/api/mock/mockClient.test.ts`).
+
+## 27 Nov review (Amber, Saurabh Gupta): changes in this phase
+
+Same architecture: pure logic in `src/domain`, all data through `ApiClient`, role checks and redaction in the mock. KAM and R&D never receive prices, costs or the Costing Specifications section.
+
+### 1. Model selection moved from the KAM to R&D
+- "Log a customer request" (KAM, also Costing and heads) takes only: customer/brand, summary, the customer's spec sheet (PDF/Excel ≤ 1.5 MB, magic-byte checked, stored in the mock DB), reply-by date, priority and the R&D head (head cards kept). No model field exists in `NewRequestInput`.
+- The request is a `CustomerRequest` (`GET /api/customer-requests`): `NEW` → the head allocates it to an engineer in the team (`PATCH /api/customer-requests/:id/allocate`) → `AWAITING` ("Awaiting models") → the engineer adds one or more models (`POST /api/customer-requests/:id/models`) → each model is a request-model (`REQ-…-M1`) at `RND` with its own spec sheet, revisions, notifications and costing, as before.
+- An added model is a new model record (`custom: true`, listed by `GET /api/models`, looked up on the client through `domain/modelRegistry.ts`). Its code is generated when left blank; codes are unique.
+- Seed migration: every seeded request has a `CustomerRequest`; the two seeded NEW requests keep their models, and allocating them moves all their models to the engineer. New seed `REQ-2611-026` (Daikin, Ritika) is at "Awaiting models" with a demo PDF attached.
+- Attachments: `GET /api/files/:id` for the KAM, the head, the head's team, the engineer and Costing (Admin 403).
 
 ## Amber template
 

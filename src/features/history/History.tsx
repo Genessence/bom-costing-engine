@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { BrandDot, person, Swatch } from '../../components/ui';
 import { splitChange } from '../../domain/engine';
 import { fmt, fmtIdx } from '../../domain/format';
-import { COLORS, MODELS, SIM_KEYS } from '../../domain/seed';
+import { COLORS, SIM_KEYS } from '../../domain/seed';
 import { FEATURES, featureKey } from '../../domain/seed';
 import type { Version as V } from '../../domain/types';
 
@@ -23,9 +23,10 @@ function scopeDiff(a: V, b: V): { label: string; up: boolean }[] {
 import type { CommodityCode, Version } from '../../domain/types';
 import { useSession } from '../../state/session';
 import { useUiState } from '../../state/uiMemory';
+import { findModel } from '../../domain/modelRegistry';
 
 interface HistState { sel: string[]; q: string }
-const model = (id: string) => MODELS.find((m) => m.id === id)!;
+const model = findModel;
 const tone = (k: CommodityCode) => (k === 'FX' ? '#465650' : COLORS[k]);
 
 export function History() {

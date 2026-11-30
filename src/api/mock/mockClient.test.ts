@@ -13,6 +13,11 @@ import { autoCostingSpecs, costingSpecRows } from '../../domain/costingSpecs';
 const PR_NOW = ratesFor(freshDB().prLines.filter((l) => l.pc.startsWith('CMP-')));
 const mk = () => createMockClient({ db: freshDB(), persist: false, latency: () => 0 });
 const vl = MODELS.find((m) => m.id === 'M-VL18')!;
+/** R&D fills a new model's spec with an existing model's customer rows (what "Fill spec from this model" does). */
+async function fillFrom(api: ReturnType<typeof mk>, rm: string, m: (typeof MODELS)[number]) {
+  const fields = Object.fromEntries(Object.entries(modelInput(m).spec).filter(([k]) => !(INTERNAL_KEYS as string[]).includes(k) && k !== 'capHL'));
+  return api.saveSpec(rm, { fields });
+}
 
 describe('mock API', () => {
   beforeEach(() => inspector.clear());
@@ -95,19 +100,20 @@ describe('mock API', () => {
     await expect(api.saveSpec(dk.id, { changes: [same.changes[0], same.changes[0]] })).rejects.toMatchObject({ status: 400 });
   });
 
-  it('runs the request workflow NEW → RND → SUBMITTED → APPROVED → COSTING → COSTED → SENT', async () => {
+  it('runs the request workflow NEW → AWAITING → RND → SUBMITTED → APPROVED → COSTING → COSTED → SENT', async () => {
     const api = mk();
     await api.login('rahul');
-    const [r] = await api.createRequest({ models: ['M-VL18'], head: 'navdeep', via: 'Email', due: '2026-12-02', priority: 'Medium', note: 'x' });
-    expect(r.status).toBe('NEW');
-    expect(r.id).toBe('REQ-2611-026-M1');
-    expect(r.lead).toBe('navdeep');
+    const g = await api.createRequest({ brand: 'Voltas', summary: 'x', head: 'navdeep', due: '2026-12-02', priority: 'Medium' });
+    expect(g).toMatchObject({ id: 'REQ-2611-027', status: 'NEW', lead: 'navdeep', assignee: null });
     await api.login('navdeep');
-    expect((await api.allocate(r.id, 'ritika')).status).toBe('RND');
+    expect((await api.allocateRequest(g.id, 'ritika')).status).toBe('AWAITING');
     await api.login('ritika');
+    const [r] = await api.addModels(g.id, [{ code: 'VL-NEW-18K', criteria: {}, ref: 'M-VL18' }]);
+    expect(r).toMatchObject({ id: 'REQ-2611-027-M1', status: 'RND', assignee: 'ritika', lead: 'navdeep' });
+    await fillFrom(api, r.id, vl);
     const s = await api.saveSpec(r.id, { fields: { iseer: '4.3' } });
     expect(s.spec.iseer).toBe('4.3');
-    expect(s.specLog).toHaveLength(1);
+    expect(s.specLog.filter((l) => l.k === 'iseer')).toHaveLength(2);
     await expect(api.saveSpec(r.id, { fields: { iEva: 'hack' } })).rejects.toMatchObject({ status: 400 });
     expect((await api.submitSpec(r.id)).status).toBe('SUBMITTED');
     await api.login('navdeep');
@@ -121,7 +127,7 @@ describe('mock API', () => {
     const payload = { input: modelInput(vl), snap, lpp: {}, features: FEATURE_PRICES, priceMode: 'lpp' as const, material: 1, source: 'AICM' as const, basis: 'Q3-2026', note: '' };
     await expect(api.saveVersion(r.id, { ...payload, total: 1 })).rejects.toMatchObject({ status: 409 });
     const v = await api.saveVersion(r.id, { ...payload, total: want.total });
-    expect(v.v).toBe(4);
+    expect(v.v).toBe(1);
     expect(v.total).toBeCloseTo(want.total, 6);
     // A frozen version reproduces its own total from what it stored.
     expect(quote(v.input, { snap: v.snap, lpp: v.lpp, features: v.features, pr: v.pr }, { priceMode: v.priceMode }).total).toBeCloseTo(v.total, 6);
@@ -130,7 +136,7 @@ describe('mock API', () => {
     expect((await api.sendMail(v.id, { to: ['buyer@voltas.example', 'Head@Voltas.example'], cc: ['kam@amber.example'] })).status).toBe('SENT');
     const sent = (await api.outbox())[0];
     expect(sent).toMatchObject({ kind: 'quote', to: ['buyer@voltas.example', 'head@voltas.example'], cc: ['kam@amber.example'] });
-    expect(sent.subject).toMatch(/quotation v4/);
+    expect(sent.subject).toMatch(/quotation v1/);
     expect(sent.attachment?.name).toMatch(/_customer\.xlsx$/);
     await api.login('rahul');
     const seenByKam = (await api.outbox())[0];
@@ -139,25 +145,58 @@ describe('mock API', () => {
     expect((await api.requests()).find((x) => x.id === r.id)?.status).toBe('SENT');
   });
 
-  it('logs one request with several models, each with its own spec and status', async () => {
+  it('KAM logs a request with no model selection; the engineer adds models: Awaiting models → RND', async () => {
     const api = mk();
     await api.login('rahul');
-    await expect(api.createRequest({ models: [], head: 'navdeep', via: '', due: '2026-12-02', priority: 'Low', note: '' })).rejects.toMatchObject({ status: 400 });
-    await expect(api.createRequest({ models: ['M-VL18'], head: 'ritika', via: '', due: '2026-12-02', priority: 'Low', note: '' })).rejects.toMatchObject({ status: 400 });
-    const made = await api.createRequest({ models: ['M-VL12', 'M-VL18-5S', 'M-VL22'], head: 'deepa', via: 'Email', due: '2026-12-02', priority: 'High', note: 'range' });
-    expect(made.map((m) => m.id)).toEqual(['REQ-2611-026-M1', 'REQ-2611-026-M2', 'REQ-2611-026-M3']);
-    expect(new Set(made.map((m) => m.group)).size).toBe(1);
+    await expect(api.createRequest({ brand: 'Voltas', summary: '', head: 'navdeep', due: '2026-12-02', priority: 'Low' })).rejects.toMatchObject({ status: 400 });
+    await expect(api.createRequest({ brand: 'Voltas', summary: 'x', head: 'ritika', due: '2026-12-02', priority: 'Low' })).rejects.toMatchObject({ status: 400 });
+    await expect(api.createRequest({ brand: 'Voltas', summary: 'x', head: 'deepa', due: '2026-12-02', priority: 'Low', attachment: { name: 'spec.pdf', type: 'application/pdf', dataUrl: 'data:application/pdf;base64,' + btoa('not a pdf') } })).rejects.toMatchObject({ status: 400 });
+    // The request input has no model field at all; an attachment must really be a PDF or Excel file.
+    const g = await api.createRequest({ brand: 'Voltas', summary: 'Range refresh', head: 'deepa', due: '2026-12-02', priority: 'High', attachment: { name: 'Voltas spec.pdf', type: 'application/pdf', dataUrl: 'data:application/pdf;base64,' + btoa('%PDF-1.4 demo') } });
+    expect(g.status).toBe('NEW');
+    expect(g.attachment?.name).toBe('Voltas spec.pdf');
+    expect((await api.requests()).some((r) => r.group === g.id)).toBe(false);
+    await api.login('nikhil');
+    await expect(api.addModels(g.id, [{ criteria: {} }])).rejects.toMatchObject({ status: 403 }); // not allocated yet
     await api.login('deepa');
-    await api.allocate(made[0].id, 'nikhil');
-    await api.allocate(made[2].id, 'meera');
-    const now = (await api.requests()).filter((x) => x.group === 'REQ-2611-026');
-    expect(now.map((x) => x.status)).toEqual(['RND', 'NEW', 'RND']);
+    await expect(api.allocateRequest(g.id, 'sana')).rejects.toMatchObject({ status: 400 }); // not in Deepa's team
+    expect((await api.allocateRequest(g.id, 'nikhil')).status).toBe('AWAITING');
+    expect((await api.file(g.attachment!.id)).meta.name).toBe('Voltas spec.pdf');
+    await api.login('meera');
+    await expect(api.addModels(g.id, [{ criteria: {} }])).rejects.toMatchObject({ status: 403 }); // allocated to Nikhil
+    await api.login('vivek');
+    await expect(api.addModels(g.id, [{ criteria: {} }])).rejects.toMatchObject({ status: 403 }); // R&D only
+    await api.login('admin');
+    await expect(api.file(g.attachment!.id)).rejects.toMatchObject({ status: 403 });
+    await api.login('nikhil');
+    expect((await api.file(g.attachment!.id)).dataUrl).toMatch(/^data:application\/pdf;base64,/);
+    const made = await api.addModels(g.id, [{ criteria: {} }, { code: 'VL-X1', criteria: {}, ref: 'M-VL18' }, { name: 'Window 9K', criteria: {} }]);
+    expect(made.map((m) => m.id)).toEqual([g.id + '-M1', g.id + '-M2', g.id + '-M3']);
+    expect(made.every((m) => m.status === 'RND' && m.assignee === 'nikhil' && m.lead === 'deepa')).toBe(true);
+    expect((await api.customerRequests()).find((x) => x.id === g.id)?.status).toBe('ACTIVE');
+    await expect(api.addModels(g.id, [{ code: 'VL-X1', criteria: {} }])).rejects.toMatchObject({ status: 409 }); // code taken
+    await expect(api.addModels(g.id, [{ criteria: {}, ref: 'M-NOPE' }])).rejects.toMatchObject({ status: 400 });
+    // Each added model is its own model with its own spec sheet, listed in the model master.
+    const { models } = await api.models();
+    expect(models.filter((m) => m.custom).map((m) => m.code)).toContain('VL-X1');
+    // The seeded request at "Awaiting models" works the same way.
+    const seeded = (await api.customerRequests()).find((x) => x.id === 'REQ-2611-026')!;
+    expect(seeded).toMatchObject({ status: 'AWAITING', assignee: 'ritika' });
+  });
+
+  it('legacy requests logged with models still allocate (all models to the engineer)', async () => {
+    const api = mk();
+    await api.login('navdeep');
+    const g = await api.allocateRequest('REQ-2611-022', 'arjun');
+    expect(g.status).toBe('ACTIVE');
+    expect((await api.requests()).find((r) => r.id === 'REQ-2611-022-M1')).toMatchObject({ status: 'RND', assignee: 'arjun' });
   });
 
   it('a head cannot act on another team\'s request, or allocate outside the team', async () => {
     const api = mk();
     await api.login('mahendra');
     await expect(api.allocate('REQ-2611-022-M1', 'sana')).rejects.toMatchObject({ status: 403 }); // routed to Navdeep
+    await expect(api.allocateRequest('REQ-2611-022', 'sana')).rejects.toMatchObject({ status: 403 });
     await expect(api.decide('REQ-2611-024-M1', false, 'not mine')).rejects.toMatchObject({ status: 403 });
     await api.login('navdeep');
     await expect(api.allocate('REQ-2611-022-M1', 'sana')).rejects.toMatchObject({ status: 400 }); // Sana is in Mahendra's team

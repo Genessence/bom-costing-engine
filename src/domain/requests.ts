@@ -1,6 +1,6 @@
 /* Grouping request-models into customer requests, and the roll-up status shown on lists and the detail page. */
 import { STATUS } from './seed';
-import type { Request, Status } from './types';
+import type { CustomerRequest, Request, Status } from './types';
 
 export interface RequestGroup {
   id: string;
@@ -11,6 +11,8 @@ export interface RequestGroup {
   total: number;
   /** "2 of 3 models approved". */
   rollup: string;
+  /** The customer request as logged (brand, summary, attachment, allocation). */
+  info?: CustomerRequest;
 }
 
 /** Approved means the spec is locked: approved, in costing, costed or sent. */
@@ -27,12 +29,19 @@ export function rollupOf(models: Request[]): Pick<RequestGroup, 'status' | 'appr
   return { status, approved, total, rollup };
 }
 
-/** Groups in first-seen order; models sorted by their position on the request. */
-export function groupRequests(list: Request[]): RequestGroup[] {
+/** Customer requests in the order the API lists them (newest first), then any request-models without one;
+    models sorted by their position on the request. A request with no models yet shows its own status. */
+export function groupRequests(list: Request[], groups: CustomerRequest[] = []): RequestGroup[] {
   const by = new Map<string, Request[]>();
+  groups.forEach((g) => by.set(g.id, []));
   list.forEach((r) => { const g = by.get(r.group); if (g) g.push(r); else by.set(r.group, [r]); });
   return [...by.entries()].map(([id, models]) => {
+    const info = groups.find((g) => g.id === id);
+    if (!models.length) {
+      const status: Status = info?.status === 'AWAITING' ? 'AWAITING' : 'NEW';
+      return { id, models: [], status, approved: 0, total: 0, rollup: STATUS[status].label, info };
+    }
     const ms = models.slice().sort((a, b) => a.n - b.n);
-    return { id, models: ms, ...rollupOf(ms) };
+    return { id, models: ms, ...rollupOf(ms), info };
   });
 }

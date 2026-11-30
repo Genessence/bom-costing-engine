@@ -1,10 +1,11 @@
 import { useNavigate } from 'react-router-dom';
 import { Avatar, Loaded, person, StatusPill } from '../../components/ui';
-import { MODELS } from '../../domain/seed';
+
 import { useSession, useUser } from '../../state/session';
 import { useLoad } from '../../state/useLoad';
+import { findModel } from '../../domain/modelRegistry';
 
-const model = (id: string) => MODELS.find((m) => m.id === id)!;
+const model = findModel;
 
 export function SpecList() {
   const u = useUser();

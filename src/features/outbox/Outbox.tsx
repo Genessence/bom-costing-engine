@@ -1,17 +1,20 @@
 /* Every email the system "sent" (submit notices to the KAM, quotations to customers), as the mock mail server logged them. */
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api';
 import { Loaded } from '../../components/ui';
 import type { OutboxMail } from '../../domain/types';
 import { useLoad } from '../../state/useLoad';
 
-const KIND = { submit: 'Spec submitted', quote: 'Quotation', remark: 'Remark' } as const;
+const KIND = { submit: 'Spec submitted', quote: 'Quotation', remark: 'Remark', 'spec-change': 'Spec change for Costing' } as const;
 
 export function Outbox() {
   const [mails, setMails] = useState<OutboxMail[]>([]);
   const [sel, setSel] = useState<string | null>(null);
-  const state = useLoad(async () => { const m = await api.outbox(); setMails(m); setSel(m[0]?.id ?? null); }, []);
+  const [qs] = useSearchParams();
+  const want = qs.get('mail');
+  // ?mail=MAIL-… (from the activity log or a version's "Shared with customer" badge) opens that email.
+  const state = useLoad(async () => { const m = await api.outbox(); setMails(m); setSel(want && m.some((x) => x.id === want) ? want : m[0]?.id ?? null); }, [want]);
   return (
     <Loaded state={state} text="Opening the outbox">{() => {
       const m = mails.find((x) => x.id === sel);

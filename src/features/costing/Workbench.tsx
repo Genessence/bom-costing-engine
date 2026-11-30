@@ -8,9 +8,7 @@ import { busyLabel, Loaded, person, Swatch } from '../../components/ui';
 import { COIL_NOTE, quote, specLabel } from '../../domain/engine';
 import { fmt, fmtIdx } from '../../domain/format';
 import { COSTABLE_STATUSES } from '../../domain/permissions';
-import {
-  BASE_MODELS, COLORS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, MAT_NAME, matColor, MODELS, ODU_CHASSIS, OVERHEADS, QUARTER_BASIS, STATUS, ZONE_NAME,
-} from '../../domain/seed';
+import { BASE_MODELS, COLORS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, MAT_NAME, matColor, ODU_CHASSIS, OVERHEADS, QUARTER_BASIS, STATUS, ZONE_NAME } from '../../domain/seed';
 import type { CostLine, FeatureKey, MatCode, PriceMode, QuoteInput, Request, WeightCode } from '../../domain/types';
 import { useSession } from '../../state/session';
 import { useToast } from '../../state/toasts';
@@ -20,8 +18,9 @@ import { UnitArt } from './UnitArt';
 import { historyFor, lastPrice } from '../../domain/cpLibrary';
 import { CompressorPrPanel } from './CompressorPr';
 import { CostingSpecsCard } from './CostingSpecsCard';
+import { findModel } from '../../domain/modelRegistry';
 
-const model = (id: string) => MODELS.find((m) => m.id === id)!;
+const model = findModel;
 const WEIGHT_KEYS: WeightCode[] = ['CU', 'AL', 'ST', 'PL', 'RF'];
 
 interface WbState {
@@ -238,9 +237,9 @@ function Bench({ x }: { x: Request }) {
               <table className="tbl"><thead><tr><th>Part</th><th>Make</th><th className="r">Qty</th><th className="r">Unit price</th><th className="r">Cost</th></tr></thead><tbody>
                 {c.partRows.map((r) => (
                   <tr key={r.id}>
-                    <td><b>{r.desc || 'Unnamed part'}</b><div className="small muted">{r.pc || 'No part code'}</div>{r.source === 'missing' ? <div className="small warn-t">No LPP: enter a price</div> : r.source === 'costing' ? <div className="small muted">Price set by Costing</div> : null}</td>
+                    <td><b>{r.desc || 'Unnamed part'}</b><div className="small muted">{r.pc || 'No part code'}</div>{r.source === 'missing' ? <div className="small warn-t">No LPP: enter a price</div> : r.source === 'tentative' ? <div className="small muted">Price set by Costing</div> : null}</td>
                     <td className="small">{r.make}</td><td className="r num">{r.qty}</td>
-                    <td className="r"><MoneyCell key={r.id + ':' + r.unitPrice + r.source} id={'np-' + r.id} label={'Unit price for ' + (r.desc || r.pc)} value={r.source === 'costing' ? Math.round(r.unitPrice) : null} placeholder={r.source === 'lpp' ? 'LPP ' + fmt.inr(r.unitPrice) : '₹ to enter'} onCommit={(v) => setPart(r.id, v)} /></td>
+                    <td className="r"><MoneyCell key={r.id + ':' + r.unitPrice + r.source} id={'np-' + r.id} label={'Unit price for ' + (r.desc || r.pc)} value={r.source === 'tentative' ? Math.round(r.unitPrice) : null} placeholder={r.source === 'lpp' ? 'LPP ' + fmt.inr(r.unitPrice) : '₹ to enter'} onCommit={(v) => setPart(r.id, v)} /></td>
                     <td className="r num">{fmt.inr(r.cost)}</td>
                   </tr>
                 ))}

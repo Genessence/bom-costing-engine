@@ -10,10 +10,11 @@ import { useSession } from '../../state/session';
 import { useToast } from '../../state/toasts';
 import { useUiState } from '../../state/uiMemory';
 import { PrQuarterPicker } from '../costing/CompressorPr';
+import { findModel } from '../../domain/modelRegistry';
 
 interface SimState { pct: SimPct; models: string[]; focus: string; name: string }
 const ZERO: SimPct = { CU: 0, AL: 0, FX: 0, ST: 0, PL: 0, CP: 0, RF: 0 };
-const model = (id: string) => MODELS.find((m) => m.id === id)!;
+const model = findModel;
 const tone = (k: CommodityCode) => (k === 'FX' ? '#465650' : COLORS[k]);
 const VOLUME = 25000;
 

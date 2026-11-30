@@ -5,15 +5,17 @@ import {
 } from '../../domain/seed';
 import { addDays, planFrom, scheduleTimeline } from '../../domain/timeline';
 import type {
-  AuditEvent, FeaturePrices, MailRecord, Milestone, Model, Notification, OutboxMail, QuoteInput, RateSnapshot, Request, Scenario, Version,
+  AuditEvent, Criteria, CriticalComponent, CustomerRequest, FeaturePrices, FileMeta, MailRecord, MdmList, Milestone, Model, Notification, OutboxMail,
+  PriceAdjustment, QuoteInput, RateSnapshot, Request, Scenario, Version,
 } from '../../domain/types';
+import { seedMdm } from '../../domain/criteria';
 import { snapshot } from '../../domain/revisions';
 import { cpKey, quarterOf, type CpPrice } from '../../domain/cpLibrary';
 import type { PrLine } from '../../domain/pr';
 import { emailOf } from '../../domain/seed';
 
-/** v4: requests hold several request-models (REQ-…-M1), routed to an R&D head's team. */
-export const STORE_KEY = 'bom-costing-poc-v6';
+/** v7: customer requests are logged without models (R&D adds them), criteria master data, adjustments, reopen. */
+export const STORE_KEY = 'bom-costing-poc-v7';
 
 export interface DB {
   manual: RateSnapshot;
@@ -34,6 +36,63 @@ export interface DB {
   cpLibrary: CpPrice[];
   /** Purchase Requisition lines (Costing only): compressors priced from these, spikes read from these. */
   prLines: PrLine[];
+  /** Customer requests as the KAM logged them. Their models are the request-models in `requests` (same `group`). */
+  groups: CustomerRequest[];
+  /** Uploaded files (customer spec sheets, customer mails) as data URLs. */
+  files: Record<string, { meta: FileMeta; dataUrl: string }>;
+  /** Models R&D added on requests (no SAP BOM of their own). */
+  customModels: Model[];
+  /** Criteria tags edited on seeded models (model id → criteria). */
+  modelCriteria: Record<string, Criteria>;
+  /** Criteria master data. */
+  mdm: MdmList[];
+  /** Critical components (Master data); price adjustments target these. */
+  critical: CriticalComponent[];
+  /** Critical-component price adjustments, newest first, cancelled ones kept (Costing only). */
+  adjustments: PriceAdjustment[];
+}
+
+export function seedCritical(): CriticalComponent[] {
+  return [
+    { id: 'CC-CTL', label: 'Controller', slots: ['ctlIdu', 'ctlOdu'], active: true },
+    { id: 'CC-IFM', label: 'Indoor motor', slots: ['ifm'], active: true },
+    { id: 'CC-OFM', label: 'Outdoor motor', slots: ['ofm'], active: true },
+    { id: 'CC-CP', label: 'Compressor', slots: ['cp'], active: true },
+  ];
+}
+
+/** A one-page demo PDF standing in for the customer's spec sheet on the seeded "Awaiting models" request. */
+function demoPdf(title: string): string {
+  const body = 'BT /F1 16 Tf 72 720 Td (' + title + ') Tj 0 -24 Td /F1 11 Tf (Demo attachment: customer spec sheet) Tj ET';
+  const pdf = '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n'
+    + '3 0 obj<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n'
+    + '4 0 obj<</Length ' + body.length + '>>stream\n' + body + '\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF';
+  return 'data:application/pdf;base64,' + btoa(pdf);
+}
+
+/** One customer request per seeded group (models already on it), plus one allocated request with no models yet. */
+function seedGroups(requests: Request[], files: DB['files']): CustomerRequest[] {
+  const by = new Map<string, Request[]>();
+  requests.forEach((r) => by.set(r.group, [...(by.get(r.group) ?? []), r]));
+  const out: CustomerRequest[] = [...by.entries()].map(([id, ms]) => {
+    const r = ms.slice().sort((a, b) => a.n - b.n)[0];
+    const m = MODELS.find((x) => x.id === r.model);
+    const allNew = ms.every((x) => x.status === 'NEW');
+    return {
+      id, kam: r.kam ?? 'rahul', brand: m?.brand ?? '', summary: r.note, via: r.via, received: r.received, due: r.due, priority: r.priority,
+      lead: r.lead ?? 'navdeep', assignee: allNew ? null : r.assignee, status: allNew ? 'NEW' : 'ACTIVE',
+      hist: r.hist.filter((h) => h.a === 'Logged request' || h.a.startsWith('Allocated to')),
+    };
+  });
+  const fid = 'FILE-SEED-1';
+  const dataUrl = demoPdf('Daikin 18K 5-star split, 2027 range');
+  files[fid] = { meta: { id: fid, name: 'Daikin_2027_18K_5S_spec_request.pdf', type: 'application/pdf', size: Math.round((dataUrl.length - 28) * 0.75), t: '2026-11-10 09:40', by: 'rahul' }, dataUrl };
+  out.unshift({
+    id: 'REQ-2611-026', kam: 'rahul', brand: 'Daikin', summary: 'New 18K 5-star split for the 2027 range, plus a 22K variant. Customer spec sheet attached; reply with Q1 pricing.',
+    via: 'Email from Daikin sourcing', received: '2026-11-10', due: '2026-11-27', priority: 'High', lead: 'navdeep', assignee: 'ritika', status: 'AWAITING', attachment: files[fid].meta,
+    hist: [{ t: '2026-11-10 09:42', who: 'rahul', a: 'Logged request', n: 'Email from Daikin sourcing · routed to Navdeep' }, { t: '2026-11-10 14:05', who: 'navdeep', a: 'Allocated to Ritika Sharma', n: 'Due 2026-11-27. Add the models from the customer sheet.' }],
+  });
+  return out;
 }
 
 /** Five quarters of PR lines per compressor (ending at today's landed level), and a few for controllers and motors. */
@@ -192,6 +251,7 @@ export function freshDB(): DB {
     const start = addDays(req ? req.received : '2026-09-15', 10);
     timelines[m.id] = planFrom(start).map((x) => ({ ...x, done: x.date <= '2026-11-01' }));
   });
+  const files: DB['files'] = {};
   return {
     manual, manualFile: null, requests, versions, scenarios: [],
     audit: [
@@ -211,6 +271,13 @@ export function freshDB(): DB {
     seen: Object.fromEntries(Object.keys(PEOPLE).map((pid) => [pid, Object.fromEntries(requests.filter((r) => HISTORY.some((h) => h[0] === r.group)).map((r) => [r.id, r.revisions.length]))])),
     cpLibrary: seedLibrary(),
     prLines: seedPr(),
+    groups: seedGroups(requests, files),
+    files,
+    customModels: [],
+    modelCriteria: {},
+    mdm: seedMdm(),
+    critical: seedCritical(),
+    adjustments: [],
   };
 }
 
@@ -223,7 +290,7 @@ export function loadDB(): DB {
     const s = storage()?.getItem(STORE_KEY);
     if (s) {
       const db = JSON.parse(s) as DB;
-      if (db && Array.isArray(db.requests) && db.requests.every((r) => r.group && r.revisions) && db.outbox && db.cpLibrary && db.prLines && db.timelines && db.featurePrices) return db;
+      if (db && Array.isArray(db.requests) && db.requests.every((r) => r.group && r.revisions) && db.outbox && db.cpLibrary && db.prLines && db.timelines && db.featurePrices && db.groups && db.mdm && db.critical && db.adjustments) return db;
     }
   } catch { /* corrupt or blocked storage: fall back to seed */ }
   return freshDB();

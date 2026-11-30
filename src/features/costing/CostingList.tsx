@@ -3,11 +3,12 @@ import { Loaded, StatusPill } from '../../components/ui';
 import { quote } from '../../domain/engine';
 import { fmt } from '../../domain/format';
 import { COSTABLE_STATUSES } from '../../domain/permissions';
-import { MODELS } from '../../domain/seed';
+
 import { useSession } from '../../state/session';
 import { useLoad } from '../../state/useLoad';
+import { findModel } from '../../domain/modelRegistry';
 
-const model = (id: string) => MODELS.find((m) => m.id === id)!;
+const model = findModel;
 const costable = (s: string) => (COSTABLE_STATUSES as readonly string[]).includes(s);
 
 export function CostingList() {

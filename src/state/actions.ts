@@ -21,7 +21,7 @@ export function useResetDemo() {
   return useCallback(async () => {
     try {
       await api.resetDemo();
-      const keys: Parameters<typeof refresh> = ['requests', 'audit'];
+      const keys: Parameters<typeof refresh> = ['requests', 'groups', 'catalog', 'audit'];
       if (user?.role === 'costing') keys.push('versions', 'com', 'scenarios', 'features');
       await refresh(...keys);
       toast('Demo data restored to the starting point');

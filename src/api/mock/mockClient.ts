@@ -4,10 +4,12 @@
    internal costing rows, change-point costs and part prices are only sent to Costing. */
 import { INTERNAL_KEYS, ALL_ROWS, computedValue, internalFlagsOf, isTbc, isTbd, num, quote, rowDef, specLabel, validateSpec } from '../../domain/engine';
 import { can, canEditSpec, canRecheck, canRemark, COSTABLE_STATUSES, isHeadOf, seesCosts, type Action } from '../../domain/permissions';
-import { APPROVED_PARTS, BASE_MODELS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, COSTING_TEAM, emailOf, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, rmId, SAP_LPP, TEAMS, UPLOAD_SHEET } from '../../domain/seed';
+import { APPROVED_PARTS, BASE_MODELS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, COSTING_TEAM, emailOf, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, rmId, SAP_LPP, TEAMS, TODAY, UPLOAD_SHEET } from '../../domain/seed';
+import { CRITERION_KEYS, criterionLabel, findValue } from '../../domain/criteria';
+import { customModel, defaultCode, defaultName, newModelSpec } from '../../domain/newModel';
 import { isIsoDate } from '../../domain/timeline';
-import type { ApprovedSpec, BrandSummary, ChangePoint, FeatureKey, LppMap, Milestone, NewPart, Notification, OutboxMail, Person, PicSlot, Request, Scenario, Version } from '../../domain/types';
-import { ApiError, type ApiClient, type SpecPatch } from '../client';
+import type { ApprovedSpec, BrandSummary, ChangePoint, Criteria, CustomerRequest, FeatureKey, FileMeta, LppMap, Milestone, Model, NewPart, Notification, OutboxMail, Person, PicSlot, Priority, Request, Scenario, Version } from '../../domain/types';
+import { ApiError, type ApiClient, type SpecPatch, type UploadFile } from '../client';
 import { tracked } from '../inspector';
 import { getItem, matchPart, searchItems } from '../../domain/itemMaster';
 import { diffRevisions, snapshot } from '../../domain/revisions';
@@ -15,7 +17,7 @@ import { quoteTemplate } from '../../domain/mail';
 import { quartersOf, ratesFor } from '../../domain/pr';
 import { autoCostingSpecs, CS_LABEL, sameContent, type CsKey } from '../../domain/costingSpecs';
 import { cpKey, quarterOf } from '../../domain/cpLibrary';
-import { freshDB, loadDB, requestDefaults, resetDB, saveDB, type DB } from './db';
+import { freshDB, loadDB, resetDB, saveDB, type DB } from './db';
 
 export interface MockOptions {
   /** Override latency (tests pass 0). Default: 180–600 ms random, or a fixed per-call value. */
@@ -25,6 +27,7 @@ export interface MockOptions {
 }
 
 const clone = <T,>(v: T): T => structuredClone(v);
+const notYet = (): Promise<never> => Promise.reject(new ApiError(501, 'Not implemented yet'));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function nowStamp(): string {
@@ -73,6 +76,43 @@ function viewFor(r: Request, u: Person, seen?: number): Request {
   };
 }
 
+/** What a role may see of a customer request: a target price in the summary is Costing only. */
+function viewGroup(g: CustomerRequest, u: Person): CustomerRequest {
+  if (seesCosts(u.role)) return g;
+  return { ...g, summary: g.summary.replace(MONEY_TEXT, '[price visible to Costing]'), hist: g.hist.map((h) => (h.n && MONEY_NOTE.test(h.n) ? { ...h, n: 'Details visible to the costing team' } : h)) };
+}
+
+/* Attachments: customer spec sheets (PDF / Excel) and customer mails (PDF, image, .eml/.msg). Checked by magic bytes. */
+const MAX_FILE = 1_500_000; // bytes; the mock keeps files in localStorage
+const SPEC_TYPES: Record<string, string> = { pdf: 'application/pdf', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xls: 'application/vnd.ms-excel' };
+export const MAIL_TYPES: Record<string, string> = { ...SPEC_TYPES, png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', eml: 'message/rfc822', msg: 'application/vnd.ms-outlook', txt: 'text/plain' };
+function decodeHead(b64: string, n: number): number[] {
+  try { const bin = atob(b64.slice(0, Math.ceil((n * 4) / 3) + 4)); return [...bin.slice(0, n)].map((c) => c.charCodeAt(0)); } catch { return []; }
+}
+const MAGIC: Record<string, (h: number[]) => boolean> = {
+  pdf: (h) => String.fromCharCode(...h.slice(0, 5)) === '%PDF-',
+  xlsx: (h) => h[0] === 0x50 && h[1] === 0x4b && h[2] === 0x03 && h[3] === 0x04,
+  xls: (h) => [0xd0, 0xcf, 0x11, 0xe0].every((b, i) => h[i] === b),
+  png: (h) => [0x89, 0x50, 0x4e, 0x47].every((b, i) => h[i] === b),
+  jpg: (h) => h[0] === 0xff && h[1] === 0xd8, jpeg: (h) => h[0] === 0xff && h[1] === 0xd8,
+  msg: (h) => [0xd0, 0xcf, 0x11, 0xe0].every((b, i) => h[i] === b),
+  eml: (h) => h.length > 0 && h.every((b) => b === 9 || b === 10 || b === 13 || (b >= 32 && b < 127)),
+  txt: (h) => h.length > 0 && h.every((b) => b === 9 || b === 10 || b === 13 || b >= 32),
+};
+export function checkUpload(f: unknown, allowed: Record<string, string>, what: string): { name: string; type: string; dataUrl: string; size: number } {
+  const x = f as Partial<UploadFile> | null;
+  if (!x || typeof x.name !== 'string' || typeof x.dataUrl !== 'string') throw new ApiError(400, 'Attach the ' + what + ' as a file');
+  const name = x.name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').trim().slice(0, 120);
+  const ext = (name.split('.').pop() ?? '').toLowerCase();
+  if (!name || !allowed[ext]) throw new ApiError(400, 'The ' + what + ' must be ' + Object.keys(allowed).map((e) => '.' + e).join(', '));
+  const m = x.dataUrl.match(/^data:[\w.+/-]*(;[\w=.-]+)*;base64,([A-Za-z0-9+/=]+)$/);
+  if (!m) throw new ApiError(400, 'Could not read the ' + what);
+  const size = Math.floor((m[2].length * 3) / 4) - (m[2].endsWith('==') ? 2 : m[2].endsWith('=') ? 1 : 0);
+  if (size > MAX_FILE) throw new ApiError(413, 'The ' + what + ' is too large. Attach one under 1.5 MB.');
+  if (!MAGIC[ext]?.(decodeHead(m[2], 8))) throw new ApiError(400, name + ' is not a real .' + ext + ' file');
+  return { name, type: allowed[ext], size, dataUrl: 'data:' + allowed[ext] + ';base64,' + m[2] };
+}
+
 const APPROVED_ST = new Set(['APPROVED', 'COSTING', 'COSTED', 'SENT']);
 const approvedOn = (r: Request) => r.hist.filter((h) => h.a === 'Approved spec').pop()?.t ?? r.received;
 
@@ -111,7 +151,36 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
     if (!ok.includes(r.status)) throw new ApiError(409, 'Cannot ' + what + ' while the request is ' + r.status);
   };
   const out = (r: Request) => { const u = me(); return viewFor(r, u, DB.seen[u.id]?.[r.id]); };
-  const modelCode = (r: Request) => MODELS.find((m) => m.id === r.model)?.code ?? r.model;
+  /** Seeded models (with a BOM) and the ones R&D added, with any criteria edits applied. */
+  const allModels = (): Model[] => [...MODELS.map((m) => (DB.modelCriteria[m.id] ? { ...m, criteria: DB.modelCriteria[m.id] } : m)), ...DB.customModels];
+  const modelFind = (id: string): Model | undefined => allModels().find((m) => m.id === id);
+  const modelCode = (r: Request) => modelFind(r.model)?.code ?? r.model;
+  const group = (id: string): CustomerRequest => {
+    const g = DB.groups.find((x) => x.id === id);
+    if (!g) throw new ApiError(404, 'Request ' + id + ' not found');
+    return g;
+  };
+  const gOut = (g: CustomerRequest) => viewGroup(g, me());
+  const storeFile = (f: ReturnType<typeof checkUpload>, by: string): FileMeta => {
+    const meta: FileMeta = { id: 'FILE-' + ++seq, name: f.name, type: f.type, size: f.size, t: nowStamp(), by };
+    DB.files[meta.id] = { meta, dataUrl: f.dataUrl };
+    return meta;
+  };
+  /** Criteria from the client: known keys, and each value an active Master data value (dropdowns only, no free text). */
+  const cleanCriteria = (c: unknown, allowInactive: Criteria = {}): Criteria => {
+    if (c == null || typeof c !== 'object' || Array.isArray(c)) throw new ApiError(400, 'Criteria must be picked from the Master data lists');
+    const out: Criteria = {};
+    Object.entries(c as Record<string, unknown>).forEach(([k, v]) => {
+      if (v == null || v === '') return;
+      if (!(CRITERION_KEYS as string[]).includes(k)) throw new ApiError(400, 'Unknown criterion ' + String(k).slice(0, 30));
+      const key = k as keyof Criteria;
+      const val = typeof v === 'string' ? findValue(DB.mdm, key, v) : undefined;
+      if (!val) throw new ApiError(400, criterionLabel(key) + ': pick a value from the list. Not in the list? Ask Costing or Admin to add it in Master data.');
+      if (!val.active && allowInactive[key] !== val.id) throw new ApiError(400, criterionLabel(key) + ': ' + val.label + ' is no longer active in Master data');
+      out[key] = val.id;
+    });
+    return out;
+  };
   let seq = Date.now(); // monotonic across reloads, so ids never sort before older ones
   const notify = (to: string[], n: Omit<Notification, 'id' | 'to' | 't' | 'read'>) => {
     [...new Set(to)].filter((p) => own(PEOPLE, p)).forEach((p) => DB.notifications.unshift({ ...n, id: 'N-' + ++seq, to: p, t: nowStamp(), read: false }));
@@ -173,30 +242,110 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
 
     requests: () => call('GET', '/api/requests', () => { me(); return DB.requests.map(out); }),
 
+    customerRequests: () => call('GET', '/api/customer-requests', () => { me(); return DB.groups.map(gOut); }, 160),
+
     createRequest: (data) =>
       call('POST', '/api/requests', () => {
         const u = allow('request:create', 'Your role cannot log customer requests');
-        const ids = Array.isArray(data.models) ? [...new Set(data.models)] : [];
-        if (!ids.length || ids.length > 12) throw new ApiError(400, 'Pick between 1 and 12 models');
-        const ms = ids.map((id) => MODELS.find((x) => x.id === id));
-        if (ms.some((m) => !m)) throw new ApiError(400, 'Pick a brand and model from the master');
+        const brand = typeof data?.brand === 'string' ? data.brand.replace(/\s+/g, ' ').trim() : '';
+        if (brand.length < 2 || brand.length > 40) throw new ApiError(400, 'Enter the customer or brand');
+        const summary = typeof data.summary === 'string' ? data.summary.trim() : '';
+        if (!summary || summary.length > 1000) throw new ApiError(400, 'Summarise what the customer asked for (up to 1000 characters)');
         const team = TEAMS.find((t) => t.head === data.head);
         if (!team) throw new ApiError(400, 'Pick the R&D head to route this request to');
-        if (!data.due || !isIsoDate(data.due)) throw new ApiError(400, 'Reply due date is required');
-        const last = Math.max(0, ...DB.requests.filter((r) => r.group.startsWith('REQ-2611-')).map((r) => Number(r.group.slice(9)) || 0));
-        const group = 'REQ-2611-' + String(last + 1).padStart(3, '0');
-        const via = String(data.via).slice(0, MAX_TEXT), note = String(data.note).slice(0, 1000);
-        const made: Request[] = ms.map((m, i) => ({
-          id: rmId(group, i + 1), group, n: i + 1, model: m!.id, received: '2026-11-11', due: data.due, status: 'NEW', priority: data.priority,
-          lead: team.head, assignee: null, via, note, ...requestDefaults(m!),
-          specLog: [], hist: [{ t: nowStamp(), who: u.id, a: 'Logged request', n: via + ' · routed to ' + PEOPLE[team.head].name }], versions: [],
-          kam: u.id, revisions: [], remarks: [],
-        }));
-        DB.requests.unshift(...made);
-        notify([team.head], { kind: 'allocate', title: 'New request ' + group + ' for your team', body: made.length + ' model' + (made.length > 1 ? 's' : '') + ' to allocate: ' + made.map(modelCode).join(', '), rm: made[0].id });
-        audit(u.id, 'Logged request (' + made.length + ' model' + (made.length > 1 ? 's' : '') + ') for ' + PEOPLE[team.head].name, group);
+        if (!data.due || !isIsoDate(data.due)) throw new ApiError(400, 'Reply-by date is required');
+        if (data.due < TODAY) throw new ApiError(400, 'The reply-by date cannot be in the past');
+        if (!(['High', 'Medium', 'Low'] as Priority[]).includes(data.priority)) throw new ApiError(400, 'Pick a priority');
+        const file = data.attachment ? checkUpload(data.attachment, SPEC_TYPES, 'customer spec sheet') : null;
+        const nums = [...DB.groups.map((g) => g.id), ...DB.requests.map((r) => r.group)].filter((x) => x.startsWith('REQ-2611-')).map((x) => Number(x.slice(9)) || 0);
+        const id = 'REQ-2611-' + String(Math.max(0, ...nums) + 1).padStart(3, '0');
+        const via = String(data.via ?? 'Email from ' + brand).slice(0, MAX_TEXT);
+        const g: CustomerRequest = {
+          id, kam: u.id, brand, summary, via, received: TODAY, due: data.due, priority: data.priority, lead: team.head, assignee: null, status: 'NEW',
+          attachment: file ? storeFile(file, u.id) : undefined,
+          hist: [{ t: nowStamp(), who: u.id, a: 'Logged request', n: via + ' · routed to ' + PEOPLE[team.head].name + (file ? ' · ' + file.name + ' attached' : '') }],
+        };
+        DB.groups.unshift(g);
+        notify([team.head], { kind: 'allocate', title: 'New request ' + id + ' for your team', body: brand + ': ' + summary.slice(0, 160).replace(MONEY_TEXT, '[price]') + ' Allocate it to an engineer.', rm: id });
+        audit(u.id, 'Logged request for ' + PEOPLE[team.head].name, id);
+        return gOut(g);
+      }),
+
+    allocateRequest: (gid, assignee) =>
+      call('PATCH', '/api/customer-requests/' + gid + '/allocate', () => {
+        const u = allow('request:allocate', 'Only R&D heads can allocate');
+        const g = group(gid);
+        if (g.lead !== u.id) throw new ApiError(403, 'This request is routed to ' + PEOPLE[g.lead].name + '\'s team');
+        if (g.status !== 'NEW') throw new ApiError(409, 'This request is already allocated');
+        const eng = own(PEOPLE, assignee) ? PEOPLE[assignee] : undefined;
+        const team = TEAMS.find((t) => t.head === u.id);
+        if (!eng || eng.role !== 'rnd' || !team?.members.includes(assignee)) throw new ApiError(400, 'Pick an engineer from your team');
+        const models = DB.requests.filter((r) => r.group === g.id);
+        g.assignee = assignee;
+        g.status = models.length ? 'ACTIVE' : 'AWAITING';
+        g.hist.push({ t: nowStamp(), who: u.id, a: 'Allocated to ' + eng.name, n: 'Due ' + g.due + (models.length ? '' : '. Add the models from the customer request.') });
+        // A request logged before models moved to R&D still carries its models: they go straight to the engineer.
+        models.filter((r) => r.status === 'NEW').forEach((r) => {
+          r.assignee = assignee; r.status = 'RND';
+          r.hist.push({ t: nowStamp(), who: u.id, a: 'Allocated to ' + eng.name, n: 'Due ' + r.due });
+        });
+        notify([assignee], { kind: 'allocate', title: models.length ? 'Specs to fill: ' + g.id : 'Add models: ' + g.id, body: u.name + ' allocated ' + g.id + ' (' + g.brand + ') to you. ' + (models.length ? 'Fill the spec sheets.' : 'Add the models the customer asked for.') + ' Due ' + g.due + '.', rm: g.id });
+        audit(u.id, 'Allocated to ' + eng.name, g.id);
+        return gOut(g);
+      }),
+
+    addModels: (gid, items) =>
+      call('POST', '/api/customer-requests/' + gid + '/models', () => {
+        const u = allow('request:addModels', 'Only the R&D engineer can add models to a request');
+        const g = group(gid);
+        if (g.assignee !== u.id) throw new ApiError(403, 'This request is allocated to ' + (g.assignee ? PEOPLE[g.assignee].name : 'another engineer'));
+        if (g.status === 'NEW') throw new ApiError(409, 'The R&D head has not allocated this request yet');
+        if (!Array.isArray(items) || !items.length || items.length > 12) throw new ApiError(400, 'Add between 1 and 12 models');
+        const existing = DB.requests.filter((r) => r.group === g.id);
+        if (existing.length + items.length > 20) throw new ApiError(400, 'A request holds up to 20 models');
+        const taken = new Set(allModels().map((m) => m.code.toLowerCase()));
+        const made: Request[] = items.map((it, i) => {
+          const criteria = cleanCriteria(it?.criteria ?? {});
+          const refId = it?.ref ?? null;
+          const ref = refId == null || refId === '' ? null : MODELS.find((m) => m.id === refId) ?? null;
+          if (refId && !ref) throw new ApiError(400, 'A reference model must be an existing model with a BOM');
+          const name = (typeof it.name === 'string' ? it.name.trim() : '') || defaultName(g.brand, DB.mdm, criteria);
+          let code = (typeof it.code === 'string' ? it.code.trim() : '') || defaultCode(g.brand, DB.mdm, criteria);
+          if (name.length > 80 || code.length > 40 || !/^[\w .+/-]+$/.test(code)) throw new ApiError(400, 'Model ' + (i + 1) + ': a name up to 80 characters and a code of letters, digits, - . / + up to 40');
+          if (!it.code) { let k = 2; const base = code; while (taken.has(code.toLowerCase())) code = base + '-' + k++; }
+          else if (taken.has(code.toLowerCase())) throw new ApiError(409, 'Model code ' + code + ' already exists');
+          taken.add(code.toLowerCase());
+          const m = customModel({ id: 'M-R' + ++seq, brand: g.brand, name, code, criteria, ref, lists: DB.mdm });
+          DB.customModels.push(m);
+          const n = existing.length + i + 1;
+          const r: Request = {
+            id: rmId(g.id, n), group: g.id, n, model: m.id, received: g.received, due: g.due, status: 'RND', priority: g.priority, lead: g.lead, assignee: u.id,
+            via: g.via, note: g.summary, kam: g.kam, spec: newModelSpec(DB.mdm, criteria, code, ref?.id ?? null), changes: [], parts: [], tbd: {}, pics: {},
+            specLog: [], versions: [], revisions: [], remarks: [],
+            hist: [{ t: nowStamp(), who: u.id, a: 'Added model ' + code, n: ref ? 'Reference: ' + ref.code : 'New model, no reference' }],
+          };
+          return r;
+        });
+        DB.requests.push(...made);
+        g.status = 'ACTIVE';
+        g.hist.push({ t: nowStamp(), who: u.id, a: 'Added ' + made.length + ' model' + (made.length > 1 ? 's' : ''), n: made.map(modelCode).join(', ') });
+        notify([g.lead, g.kam], { kind: 'allocate', title: 'Models added: ' + g.id, body: u.name + ' added ' + made.map(modelCode).join(', ') + ' to the ' + g.brand + ' request.', rm: made[0].id });
+        audit(u.id, 'Added ' + made.length + ' model(s): ' + made.map(modelCode).join(', '), g.id);
         return made.map(out);
       }),
+
+    file: (fid) =>
+      call('GET', '/api/files/' + encodeURIComponent(String(fid).slice(0, 40)), () => {
+        const u = me();
+        const f = typeof fid === 'string' && own(DB.files, fid) ? DB.files[fid] : undefined;
+        if (!f) throw new ApiError(404, 'No such file');
+        const g = DB.groups.find((x) => x.attachment?.id === fid);
+        const r = DB.requests.find((x) => x.reopens?.some((o) => o.attachment?.id === fid));
+        const onIt = (kam?: string, lead?: string | null, eng?: string | null) => u.id === kam || u.id === lead || u.id === eng;
+        const ok = u.role === 'costing' || (g && (onIt(g.kam, g.lead, g.assignee) || TEAMS.find((t) => t.head === g.lead)?.members.includes(u.id))) || (r && onIt(r.kam, r.lead, r.assignee));
+        if (!ok) throw new ApiError(403, 'Only people on the request can open its attachments');
+        return f;
+      }, 200),
 
     allocate: (id, assignee) =>
       call('PATCH', '/api/requests/' + id + '/allocate', () => {
@@ -437,7 +586,8 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
 
     models: () => call('GET', '/api/models', () => {
       const u = me();
-      const models = seesCosts(u.role) ? MODELS : MODELS.map((m) => ({
+      const list = allModels();
+      const models = seesCosts(u.role) ? list : list.map((m) => ({
         ...m,
         changes: m.changes.map(({ cost: _c, ...c }) => c), // eslint-disable-line @typescript-eslint/no-unused-vars
         parts: m.parts.map(({ price: _p, ...p }) => p), // eslint-disable-line @typescript-eslint/no-unused-vars
@@ -539,7 +689,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         const q = quote(input, { snap, lpp, features, pr }, { priceMode });
         if (Math.abs(q.total - payload.total) > 1) throw new ApiError(409, 'The quote changed while you were working (server total ₹' + Math.round(q.total).toLocaleString('en-IN') + '). Reload the workbench and save again.');
         const prev = DB.versions.filter((v) => v.model === r.model);
-        const m = MODELS.find((x) => x.id === r.model)!;
+        const m = modelFind(r.model)!;
         const v: Version = {
           id: 'VER-' + (1100 + DB.versions.length), model: r.model, req: reqId, v: prev.length + 1, quarter: 'Q4 2026', basis: payload.basis,
           on: '2026-11-11', by: u.id, source: payload.source === 'Manual' ? 'Manual' : 'AICM', status: 'DRAFT', note: String(payload.note || '').slice(0, 1000), snap: { ...snap },
@@ -602,7 +752,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         if (bad) throw new ApiError(400, bad + ' is not a valid email address');
         const v = DB.versions.find((x) => x.id === verId);
         if (!v) throw new ApiError(404, 'Version ' + verId + ' not found');
-        const m = MODELS.find((x) => x.id === v.model)!;
+        const m = modelFind(v.model)!;
         const t = quoteTemplate(m.brand, m.name, m.code, v.v, v.quarter, v.total, v.basis, u.name);
         v.status = 'SENT'; v.sentTo = to.join(', ');
         const r = DB.requests.find((x) => x.id === v.req);
@@ -678,7 +828,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
     brands: () => call('GET', '/api/brands', () => {
       allow('brands:read', 'Your role cannot open the brand catalogue');
       const by = new Map<string, BrandSummary>();
-      MODELS.filter((m) => m.brand !== 'Amber CBU').forEach((m) => {
+      allModels().filter((m) => m.brand !== 'Amber CBU').forEach((m) => {
         const ap = DB.requests.filter((r) => r.model === m.id && APPROVED_ST.has(r.status));
         const b = by.get(m.brand) ?? { brand: m.brand, models: [], approved: 0 };
         b.models.push({ id: m.id, code: m.code, name: m.name, series: m.series, approved: ap.length, latest: ap.map(approvedOn).sort().pop() ?? null });
@@ -690,7 +840,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
 
     brandSpecs: (modelId) => call('GET', '/api/brands/models/' + encodeURIComponent(modelId) + '/specs', () => {
       const u = allow('brands:read', 'Your role cannot open the brand catalogue');
-      if (!MODELS.some((m) => m.id === modelId)) throw new ApiError(404, 'No such model');
+      if (!modelFind(modelId)) throw new ApiError(404, 'No such model');
       return DB.requests.filter((r) => r.model === modelId && APPROVED_ST.has(r.status)).map((r): ApprovedSpec => {
         const ok = r.hist.filter((h) => h.a === 'Approved spec').pop();
         const spec: ApprovedSpec = { rm: r.id, group: r.group, approvedOn: approvedOn(r), approvedBy: ok?.who ?? r.lead ?? '', engineer: r.assignee, status: r.status, request: out(r) };
@@ -719,6 +869,11 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
       }, 200),
 
     audit: () => call('GET', '/api/audit?limit=50', () => { const u = me(); return seesCosts(u.role) ? DB.audit : DB.audit.filter((a) => !a.costing); }, 200),
+
+    /* ----- endpoints filled in by later sections ----- */
+    mdm: () => notYet(), saveMdmValue: () => notYet(), deleteMdmValue: () => notYet(), saveCritical: () => notYet(), removeCritical: () => notYet(),
+    saveModelCriteria: () => notYet(), similarModels: () => notYet(), referenceSpec: () => notYet(), requestSpecChange: () => notYet(), activity: () => notYet(),
+    adjustments: () => notYet(), saveAdjustment: () => notYet(), cancelAdjustment: () => notYet(), markFinal: () => notYet(), reopen: () => notYet(),
 
     resetDemo: () =>
       call('POST', '/api/admin/reset-demo', () => {

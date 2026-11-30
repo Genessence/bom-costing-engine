@@ -14,7 +14,7 @@ import {
 } from '../../domain/engine';
 import { fmt } from '../../domain/format';
 import { canEditSpec, canRecheck, canRemark, seesCosts } from '../../domain/permissions';
-import { BASE_MODELS, ENGINEERS, MODELS, PART_SLOT_NAME, PEOPLE, ROLES, SPEC_TEMPLATE } from '../../domain/seed';
+import { BASE_MODELS, ENGINEERS, PART_SLOT_NAME, PEOPLE, ROLES, SPEC_TEMPLATE } from '../../domain/seed';
 import type { ApprovedPart, ChangePoint, NewPart, Request, Spec, SpecSectionDef, TbdMeta } from '../../domain/types';
 import { readAmberFile } from '../../lib/xlsxIo';
 import { downloadStyledXlsx } from '../../lib/styledXlsx';
@@ -23,11 +23,12 @@ import { useToast } from '../../state/toasts';
 import { useLoad } from '../../state/useLoad';
 import { ImportDrawer, type ImportPreview } from './ImportDrawer';
 import { Lightbox, Pictures } from './Pictures';
+import { findModel } from '../../domain/modelRegistry';
 
 /** A live change by someone else (from → to, who, when) and the remarks pinned to a field. */
 interface CellMark { from?: string; to?: string; who?: string; t?: string; remarks?: number }
 
-const model = (id: string) => MODELS.find((m) => m.id === id)!;
+const model = findModel;
 const OWNERS = [...ENGINEERS, 'navdeep', 'mahendra'];
 const uid = () => Math.random().toString(36).slice(2, 9);
 const INTERNAL_KEY = /^i[A-Z]/;

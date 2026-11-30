@@ -10,7 +10,7 @@ export type PriceMode = 'lpp' | 'avg';
 export type RoleId = 'kam' | 'lead' | 'rnd' | 'costing' | 'admin';
 export type ModuleId =
   | 'home' | 'requests' | 'spec' | 'models' | 'costing' | 'commodities' | 'simulation'
-  | 'bom' | 'history' | 'library' | 'admin' | 'brands' | 'outbox';
+  | 'bom' | 'history' | 'library' | 'admin' | 'brands' | 'outbox' | 'mdm' | 'activity';
 
 export type CommodityStructure = 'lme' | 'fx' | 'domestic' | 'polymer' | 'import' | 'flat';
 
@@ -71,7 +71,7 @@ export interface Overheads {
 }
 
 export type UnitType = 'Inverter Cool only' | 'Inverter Heat & Cool';
-export type KRating = '12K' | '18K' | '22K';
+export type KRating = '9K' | '12K' | '18K' | '22K' | '24K';
 
 /** Change point: something that differs from the base model. Auto rows come from the spec; manual rows are added by R&D. */
 export interface ChangePoint { id: string; label: string; from: string; to: string; cost?: number | null }
@@ -82,6 +82,8 @@ export interface NewPart {
   id: string; pc: string; desc: string; make: string; qty: number; price?: number | null;
   /** R&D's physical description, used to estimate a cost when the part isn't in the SAP item master. */
   size?: string; blank?: string; weight?: number | null; material?: PartMaterial | '';
+  /** Who entered the tentative price and when (Costing only, with `price`). */
+  priceBy?: string; priceAt?: string;
   /** Result of the last SAP item-master check (set by the server). Never blocks submit, approve or costing. */
   match?: PartMatch; matchName?: string; checkedAt?: string;
 }
@@ -98,8 +100,8 @@ export interface Model {
   series: string;
   name: string;
   code: string;
-  /** K-rating naming: 12K = 1.0T, 18K = 1.5T, 22K = 2.0T. */
-  k: KRating;
+  /** K-rating naming: 12K = 1.0T, 18K = 1.5T, 22K = 2.0T. Blank on an R&D-added model with no capacity picked. */
+  k: KRating | '';
   tr: number;
   star: number;
   iseer: number;
@@ -121,6 +123,64 @@ export interface Model {
   coil: CoilDefaults;
   /** Row number in Amber's Schedule tab, for the 6 Amber CBU rows. */
   scheduleRow?: number;
+  /** Criteria tags (Master data value ids), used by the similar-model finder. */
+  criteria: Criteria;
+  /** Added by an R&D engineer on a request (no SAP BOM of its own). Seed models have a BOM. */
+  custom?: boolean;
+}
+
+/* ----- Master data (criteria lists) ----- */
+export type CriterionKey = 'capacity' | 'star' | 'type' | 'tech' | 'iduCh' | 'oduCh' | 'compressor' | 'ifm' | 'ofm';
+/** Criterion → Master data value id. Every criterion is optional. */
+export type Criteria = Partial<Record<CriterionKey, string>>;
+export interface MdmValue { id: string; label: string; /** Shown alongside, e.g. tonnage for a capacity. */ meta?: string; active: boolean }
+export interface MdmList { key: CriterionKey; label: string; values: MdmValue[] }
+/** A critical component (controller, motors, compressor…): a category of part slots, or one part code. */
+export interface CriticalComponent { id: string; label: string; slots: PartSlot[]; pc?: string; active: boolean }
+
+/* ----- price adjustments on critical components (Costing only) ----- */
+export interface PriceAdjustment {
+  id: string;
+  /** Critical component id; `pc` narrows it to one part code. */
+  component: string;
+  pc?: string;
+  dir: 'up' | 'down';
+  unit: 'inr' | 'pct';
+  /** Positive amount: ₹ per unit or percent. */
+  amount: number;
+  /** Effective months, YYYY-MM, inclusive. */
+  from: string;
+  to: string;
+  reason: string;
+  by: string;
+  t: string;
+  /** Cancelled adjustments stay in the history. */
+  cancelled?: { by: string; t: string };
+}
+/** An adjustment resolved for one pricing period, as the engine applies it. */
+export interface AdjustRule { id: string; label: string; slots: PartSlot[]; pc?: string; unit: 'inr' | 'pct'; /** Signed: ₹ per unit or percent. */ value: number }
+
+/* ----- files (customer spec sheets, customer mails) ----- */
+export interface FileMeta { id: string; name: string; type: string; size: number; t: string; by: string }
+
+/** A customer request as the KAM logs it: no models yet. R&D adds the models; each one becomes a request-model. */
+export interface CustomerRequest {
+  id: string;
+  kam: string;
+  brand: string;
+  summary: string;
+  via: string;
+  received: string;
+  due: string;
+  priority: Priority;
+  /** The R&D head it is routed to. */
+  lead: string;
+  /** The engineer the head allocated it to. */
+  assignee: string | null;
+  /** NEW (head to allocate) → AWAITING (engineer to add models) → ACTIVE (models added; each model has its own status). */
+  status: 'NEW' | 'AWAITING' | 'ACTIVE';
+  attachment?: FileMeta;
+  hist: HistEntry[];
 }
 
 export interface Person { id: string; name: string; role: RoleId; title: string; tone: string }
@@ -179,7 +239,7 @@ export interface LppRecord { lpp: number; avg: number; on: string }
 export type LppMap = Record<string, LppRecord>;
 
 export type Status =
-  | 'NEW' | 'ALLOCATED' | 'RND' | 'RETURNED' | 'SUBMITTED' | 'APPROVED' | 'COSTING' | 'COSTED' | 'SENT';
+  | 'NEW' | 'AWAITING' | 'ALLOCATED' | 'RND' | 'RETURNED' | 'REOPENED' | 'SUBMITTED' | 'APPROVED' | 'COSTING' | 'COSTED' | 'SENT';
 export type Priority = 'High' | 'Medium' | 'Low';
 
 export interface HistEntry { t: string; who: string; a: string; n: string }
@@ -187,11 +247,11 @@ export interface SpecLogEntry { t: string; who: string; k: string; from: string 
 /** A submitted spec, frozen. Customer-facing rows plus the base model, change points and new parts; never internal rows or prices. */
 export interface Revision { n: number; t: string; by: string; spec: Spec; changes: ChangePoint[]; parts: NewPart[]; note?: string }
 /** A remark on a model, optionally pinned to a spec cell. `priv` remarks (Costing only) never reach other roles. */
-export interface Remark { id: string; t: string; who: string; text: string; key?: string; priv?: boolean }
-export interface Notification { id: string; to: string; t: string; title: string; body: string; rm: string; key?: string; read: boolean; kind: 'submit' | 'remark' | 'allocate' | 'decide' | 'quote' | 'spike' | 'edit'; /** Fields counted in a coalesced 'edit' notification. */ keys?: string[] }
+export interface Remark { id: string; t: string; who: string; text: string; key?: string; priv?: boolean; /** Costing asked R&D to change this cell. */ change?: boolean }
+export interface Notification { id: string; to: string; t: string; title: string; body: string; rm: string; key?: string; read: boolean; kind: 'submit' | 'remark' | 'allocate' | 'decide' | 'quote' | 'spike' | 'edit' | 'reopen' | 'change'; /** Fields counted in a coalesced 'edit' notification. */ keys?: string[] }
 export interface OutboxMail {
   id: string; t: string; from: string; to: string[]; cc: string[]; subject: string; body: string;
-  attachment?: { name: string; rows: number }; rm?: string; kind: 'submit' | 'quote' | 'remark';
+  attachment?: { name: string; rows: number }; rm?: string; kind: 'submit' | 'quote' | 'remark' | 'spec-change';
   /** Quotation emails carry prices: other roles see only that one was sent. */
   costing?: boolean;
 }
@@ -231,7 +291,16 @@ export interface Request extends SeedRequest {
   remarks: Remark[];
   /** Per viewer (filled by the API): the latest revision this user has opened. Drives the "Changed" badge. */
   seenRev?: number;
+  /** Spec cells copied from a reference model: key → reference model id. Cleared when R&D edits the cell. */
+  prefill?: Record<string, string>;
+  /** "Reopen for customer changes" events. `targetCost` is Costing only. */
+  reopens?: Reopen[];
+  /** Filled by the API for every role (no prices): versions of this model emailed to the customer, and the final one. */
+  shared?: { v: number; t: string; mailId?: string; to: string }[];
+  final?: { v: number; t: string; by: string; req: string };
 }
+export type ReopenReason = 'cost' | 'spec' | 'other';
+export interface Reopen { id: string; t: string; by: string; reason: ReopenReason; notes: string; targetCost?: number; attachment?: FileMeta; fromStatus: Status }
 
 /* ----- development timeline (Schedule tab) ----- */
 export interface Milestone { name: string; date: string; done: boolean }
@@ -264,6 +333,13 @@ export interface Version extends SeedVersion {
   /** Compressor PR rates frozen with the version (absent on versions priced from the landed rate). */
   pr?: Record<string, number>;
   prQuarter?: string;
+  /** The period priced for (e.g. "Q1 2027") and the critical-component adjustments applied for it. */
+  period?: string;
+  adj?: AdjustRule[];
+  /** Every time this version was emailed to the customer (Outbox mail id). */
+  shares?: { t: string; mailId?: string; to: string }[];
+  /** Marked "Customer approved (final)" by Costing. One per model. */
+  final?: { by: string; t: string };
 }
 
 export type SimPct = Record<CommodityCode, number>;
@@ -295,6 +371,8 @@ export interface CostLine {
   cpFactor?: number;
   /** Compressor priced from its Purchase Requisition rate. */
   prRate?: boolean;
+  /** Critical-component price adjustment applied to this line: `cost = base + delta`. */
+  adj?: { base: number; delta: number; label: string; id: string };
 }
 export type Weights = Record<WeightCode, number>;
 export type ByMaterial = Record<WeightCode | 'CP' | 'BO', number>;
@@ -314,7 +392,8 @@ export interface ChassisResult {
   missing: string[];
 }
 export interface ChangeRow extends ChangePoint { auto: boolean; effect: number; priced: boolean; k?: string }
-export interface PartRow extends NewPart { unitPrice: number; cost: number; source: 'costing' | 'lpp' | 'estimate' | 'missing' }
+/** Price order for a new part: last buying price (LPP) when the code has one, else Costing's tentative price, else a weight estimate. */
+export interface PartRow extends NewPart { unitPrice: number; cost: number; source: 'lpp' | 'tentative' | 'estimate' | 'missing' }
 export interface FeatureRow { k: FeatureKey; label: string; cost: number }
 
 export interface QuoteOptions {
@@ -331,6 +410,9 @@ export interface QuoteCtx {
   pr?: Record<string, number>;
   /** The quarter `pr` comes from, for labels. */
   prQuarter?: string;
+  /** Critical-component price adjustments for the period being priced (Costing only). */
+  adj?: AdjustRule[];
+  period?: string;
 }
 export interface CostResult {
   base: ChassisResult;
@@ -364,3 +446,20 @@ export interface BrandModel { id: string; code: string; name: string; series: st
 export interface BrandSummary { brand: string; models: BrandModel[]; approved: number }
 /** An approved spec of a brand model. `quote` is Costing only and never sent to other roles. */
 export interface ApprovedSpec { rm: string; group: string; approvedOn: string; approvedBy: string; engineer: string | null; status: Status; request: Request; quote?: { v: number; total: number; quarter: string; sentTo: string } }
+
+/* ----- activity log ----- */
+export type ActivityKind = 'request' | 'allocate' | 'models' | 'revision' | 'approval' | 'return' | 'costing' | 'share' | 'final' | 'reopen' | 'remark';
+export interface ActivityEntry {
+  id: string; t: string; who: string; kind: ActivityKind; brand: string; model: string; modelCode: string;
+  group: string; rm?: string; title: string; detail?: string; link: string; mailId?: string;
+}
+export interface ActivityFilter { brand?: string; model?: string; from?: string; to?: string; kinds?: ActivityKind[] }
+
+/* ----- similar-model finder ----- */
+export interface SimilarHit {
+  id: string; code: string; name: string; brand: string;
+  ticks: Partial<Record<CriterionKey, boolean>>; score: number; of: number;
+  hasBom: boolean; lastCosted: string | null;
+  /** Costing only. */
+  lastQuote?: { v: number; total: number; on: string };
+}

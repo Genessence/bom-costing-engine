@@ -7,24 +7,27 @@ import { fmt } from '../../domain/format';
 import { canOpen, isHeadOf } from '../../domain/permissions';
 import { groupRequests, type RequestGroup } from '../../domain/requests';
 import { isChanged } from '../../domain/revisions';
-import { IDU_CHASSIS, MODELS, ODU_CHASSIS, TEAMS } from '../../domain/seed';
-import type { Request } from '../../domain/types';
+import { IDU_CHASSIS, ODU_CHASSIS, TEAMS } from '../../domain/seed';
+import type { CustomerRequest, Request } from '../../domain/types';
+import { downloadAttachment, sizeText } from '../../lib/files';
+import { AddModelsDrawer } from './AddModels';
 import { useSession, useUser } from '../../state/session';
 import { useToast } from '../../state/toasts';
 import { useLoad } from '../../state/useLoad';
 import { Flow } from './Flow';
+import { findModel } from '../../domain/modelRegistry';
 
-const model = (id: string) => MODELS.find((m) => m.id === id)!;
+const model = findModel;
 
 export function RequestDetail() {
   const { id = '' } = useParams();
   const { data, refresh } = useSession();
-  const state = useLoad(() => refresh('requests'), [id]);
+  const state = useLoad(() => refresh('requests', 'groups', 'catalog'), [id]);
   return (
     <Loaded state={state} text="Opening request">{() => {
       // The route takes a request id (REQ-2611-025) or a request-model id (REQ-2611-025-M2).
       const rm = data.requests.find((r) => r.id === id);
-      const g = groupRequests(data.requests).find((q) => q.id === (rm ? rm.group : id));
+      const g = groupRequests(data.requests, data.groups).find((q) => q.id === (rm ? rm.group : id));
       if (!g) return <div className="empty">Request not found.</div>;
       return <Group g={g} pick={rm?.id} />;
     }}</Loaded>
@@ -32,9 +35,15 @@ export function RequestDetail() {
 }
 
 function Group({ g, pick }: { g: RequestGroup; pick?: string }) {
+  const u = useUser();
+  const { refresh } = useSession();
+  const nav = useNavigate();
   const [sp, setSp] = useSearchParams();
+  const [adding, setAdding] = useState(false);
   const sel = g.models.find((m) => m.id === (sp.get('m') ?? pick)) ?? g.models[0];
-  const first = g.models[0], multi = g.models.length > 1;
+  const first = g.models[0], multi = g.models.length > 1, info = g.info;
+  const brand = info?.brand ?? (first ? model(first.model).brand : '');
+  const canAdd = !!info && u.role === 'rnd' && info.assignee === u.id && info.status !== 'NEW';
   const choose = (rid: string) => setSp((p) => { const n = new URLSearchParams(p); n.set('m', rid); return n; }, { replace: true });
   const onKey = (e: KeyboardEvent, i: number) => {
     const k = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
@@ -44,28 +53,104 @@ function Group({ g, pick }: { g: RequestGroup; pick?: string }) {
     choose(nx.id);
     document.getElementById('rmtab-' + nx.id)?.focus();
   };
+  const title = !first ? brand + ', new request' : multi ? brand + ', ' + g.models.length + ' models' : model(first.model).name;
   return (
     <>
       <div className="page-head">
         <div className="t"><div className="crumbs"><Link to="/requests">Requests</Link> / {g.id}</div>
-          <h1>{multi ? model(first.model).brand + ', ' + g.models.length + ' models' : model(first.model).name}</h1><p>{first.note}</p></div>
-        <div className="row-x">{multi ? <span className={'chip ' + (g.approved === g.total ? 'mint' : 'warn')}>{g.rollup}</span> : <StatusPill s={first.status} />}<span className="chip">{first.priority} priority</span>{g.models.some(isChanged) ? <span className="chip up">Changed</span> : null}</div>
+          <h1>{title}</h1><p>{info?.summary ?? first?.note}</p></div>
+        <div className="row-x">{multi || !first ? <span className={'chip ' + (g.total && g.approved === g.total ? 'mint' : 'warn')}>{g.rollup}</span> : <StatusPill s={first.status} />}
+          <span className="chip">{info?.priority ?? first?.priority} priority</span>{g.models.some(isChanged) ? <span className="chip up">Changed</span> : null}
+          {canAdd && first ? <button className="btn" onClick={() => setAdding(true)}>Add models</button> : null}</div>
       </div>
+      {info ? <GroupPanel g={g} info={info} onAdd={() => setAdding(true)} /> : null}
       {multi ? (
         <div className="rm-tabs" role="tablist" aria-label="Models on this request">
           {g.models.map((r, i) => { const m = model(r.model), on = r.id === sel.id; return (
             <button key={r.id} id={'rmtab-' + r.id} role="tab" aria-selected={on} aria-controls="rm-panel" tabIndex={on ? 0 : -1}
               className={'rm-tab ' + (on ? 'on' : '')} onClick={() => choose(r.id)} onKeyDown={(e) => onKey(e, i)}>
-              <span className="rm-n num">M{r.n}</span><span className="rm-t"><b>{m.code}</b><span className="small muted">{m.k} {m.star}★</span></span>
+              <span className="rm-n num">M{r.n}</span><span className="rm-t"><b>{m.code}</b><span className="small muted">{[r.spec.ton, r.spec.star].filter(Boolean).join(' ') || (m.k ? m.k + ' ' + m.star + '★' : 'New model')}</span></span>
               <StatusPill s={r.status} />
               {isChanged(r) ? <><span className="rm-dot" aria-hidden="true"></span><span className="sr-only">, changed in Rev {r.revisions[r.revisions.length - 1].n}</span></> : null}
             </button>); })}
         </div>
       ) : null}
-      <div id="rm-panel" role={multi ? 'tabpanel' : undefined} aria-labelledby={multi ? 'rmtab-' + sel.id : undefined}>
-        <Detail key={sel.id} x={sel} multi={multi} />
-      </div>
+      {sel ? (
+        <div id="rm-panel" role={multi ? 'tabpanel' : undefined} aria-labelledby={multi ? 'rmtab-' + sel.id : undefined}>
+          <Detail key={sel.id} x={sel} multi={multi} />
+        </div>
+      ) : null}
+      {adding && info ? <AddModelsDrawer g={info} onClose={() => setAdding(false)} onAdded={async (made) => { setAdding(false); await refresh('requests', 'groups', 'catalog', 'audit'); nav('/requests/' + g.id + '?m=' + made[0].id); }} /> : null}
     </>
+  );
+}
+
+/** The customer request as logged: allocation by the head, "Add models" for the engineer, the attachment and its own timeline. */
+function GroupPanel({ g, info, onAdd }: { g: RequestGroup; info: CustomerRequest; onAdd(): void }) {
+  const u = useUser();
+  const { data, refresh } = useSession();
+  const toast = useToast();
+  const team = TEAMS.find((t) => t.head === info.lead);
+  const [eng, setEng] = useState(team?.members[0] ?? '');
+  const [busy, setBusy] = useState(false);
+  const load = (eid: string) => data.requests.filter((q) => q.assignee === eid && ['RND', 'ALLOCATED', 'RETURNED', 'REOPENED', 'SUBMITTED'].includes(q.status)).length
+    + data.groups.filter((q) => q.assignee === eid && q.status === 'AWAITING').length;
+  const allocate = async () => {
+    setBusy(true);
+    try {
+      await api.allocateRequest(info.id, eng);
+      await refresh('requests', 'groups', 'audit');
+      toast('Allocated to ' + person(eng).name + '. They have been notified to add the models.');
+    } catch (e) { toast((e as Error).message, true); await refresh('groups'); }
+    setBusy(false);
+  };
+  const open = async () => { try { await downloadAttachment(info.attachment!.id); } catch (e) { toast((e as Error).message, true); } };
+  let action: JSX.Element | null = null;
+  if (info.status === 'NEW') {
+    action = u.role === 'lead' && u.id === info.lead ? (
+      <div className="panel"><div className="panel-h"><h3>Allocate {info.id} to an engineer</h3><span className="chip">{team?.name} team</span></div><div className="panel-b">
+        <p className="small sub" style={{ marginTop: 0 }}>The engineer adds the models from the customer's request and fills a spec sheet for each. Open load is shown so work stays balanced.</p>
+        <div className="grid" style={{ gap: 8 }} role="radiogroup" aria-label="R&D engineer">
+          {(team?.members ?? []).map((eid) => { const n = load(eid); return (
+            <label key={eid} className="role-card" style={{ gridTemplateColumns: 'auto 34px 1fr auto', cursor: 'pointer' }}>
+              <input type="radio" name="eng" value={eid} checked={eng === eid} onChange={() => setEng(eid)} />
+              <Avatar id={eid} size={34} />
+              <span><b>{person(eid).name}</b><div className="can">{n} open item{n === 1 ? '' : 's'}</div></span>
+              <span className="chip">{n < 2 ? 'Available' : 'Busy'}</span>
+            </label>); })}
+        </div>
+        <div className="row-x" style={{ marginTop: 12 }}><span className="spacer"></span>
+          <button className="btn primary" onClick={() => void allocate()} disabled={busy || !eng}>{busyLabel(busy, 'Allocate request', 'Allocating')}</button></div>
+      </div></div>
+    ) : <div className="note">Routed to {person(info.lead).name} ({team?.name} team), who allocates it to an engineer.</div>;
+  } else if (info.status === 'AWAITING') {
+    action = u.role === 'rnd' && u.id === info.assignee ? (
+      <div className="panel"><div className="panel-b row-x"><div style={{ flex: 1 }}><b>Your turn: add the models</b>
+        <div className="small sub">Add each model the customer asked for (one or more). Each gets its own spec sheet, revisions and costing.</div></div>
+        <button className="btn primary" onClick={onAdd}>Add models</button></div></div>
+    ) : <div className="note">Allocated to {person(info.assignee).name}, who is adding the models.</div>;
+  }
+  return (
+    <div className="grid g-main" style={{ marginBottom: g.models.length ? 16 : 0 }}>
+      <div className="grid" style={{ alignContent: 'start' }}>
+        {action}
+        <div className="panel"><div className="panel-h"><h3>Customer request</h3>{g.models.length ? <span className="chip">{g.models.length} model{g.models.length > 1 ? 's' : ''}</span> : null}</div><div className="panel-b" style={{ overflowX: 'auto' }}><table className="tbl"><tbody>
+          <tr><td className="muted">Customer / brand</td><td><BrandDot b={info.brand} /></td><td className="muted">Reply by</td><td>{info.due}</td></tr>
+          <tr><td className="muted">Logged</td><td>{info.received} by {person(info.kam).name}</td><td className="muted">Priority</td><td>{info.priority}</td></tr>
+          <tr><td className="muted">R&amp;D head</td><td><Avatar id={info.lead} size={22} /> {person(info.lead).name}<div className="small muted">{team?.name} team</div></td><td className="muted">R&amp;D engineer</td><td>{info.assignee ? <><Avatar id={info.assignee} size={22} /> {person(info.assignee).name}</> : '—'}</td></tr>
+          <tr><td className="muted">Customer's spec sheet</td><td colSpan={3}>{info.attachment
+            ? <button className="linkish" onClick={() => void open()}>📎 {info.attachment.name}</button> : <span className="muted small">None attached</span>}
+            {info.attachment ? <span className="small muted"> · {sizeText(info.attachment.size)}</span> : null}</td></tr>
+        </tbody></table></div></div>
+      </div>
+      {!g.models.length ? (
+        <div className="panel"><div className="panel-h"><h3>Timeline</h3></div><div className="panel-b"><ul className="tl">
+          {info.hist.slice().reverse().map((h, i) => (
+            <li key={i}><span className="b"></span><div><b>{h.a}</b></div><div className="small"><Avatar id={h.who} size={18} /> {person(h.who).name}{h.n ? ', ' + h.n : ''}</div><div className="w">{h.t}</div></li>
+          ))}
+        </ul></div></div>
+      ) : null}
+    </div>
   );
 }
 
@@ -82,13 +167,13 @@ function Detail({ x, multi }: { x: Request; multi: boolean }) {
   const [busy, setBusy] = useState<string | null>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const check = validateSpec(x.spec, x.tbd, x.ref);
-  const load = (eid: string) => data.requests.filter((q) => q.assignee === eid && ['RND', 'ALLOCATED', 'RETURNED', 'SUBMITTED'].includes(q.status)).length;
+  const load = (eid: string) => data.requests.filter((q) => q.assignee === eid && ['RND', 'ALLOCATED', 'RETURNED', 'REOPENED', 'SUBMITTED'].includes(q.status)).length;
 
   const allocate = async () => {
     setBusy('allocate');
     try {
       await api.allocate(x.id, eng);
-      await refresh('requests', 'audit');
+      await refresh('requests', 'groups', 'audit');
       toast('Allocated to ' + person(eng).name + '. They have been notified.');
     } catch (e) { toast((e as Error).message, true); await refresh('requests'); }
     setBusy(null);
@@ -107,9 +192,8 @@ function Detail({ x, multi }: { x: Request; multi: boolean }) {
 
   let action: JSX.Element | null = null;
   if (x.status === 'NEW') {
-    action = mine ? (
+    action = mine && !data.groups.some((q) => q.id === x.group) ? (
       <div className="panel"><div className="panel-h"><h3>Allocate {m.code} to an engineer</h3><span className="chip">{team?.name} team</span></div><div className="panel-b">
-        <p className="small sub" style={{ marginTop: 0 }}>Pick the engineer in your team who will fill this model's spec sheet. Each model on the request is allocated on its own. Open load is shown so work stays balanced.</p>
         <div className="grid" style={{ gap: 8 }} role="radiogroup" aria-label="R&D engineer">
           {(team?.members ?? []).map((eid) => { const n = load(eid); return (
             <label key={eid} className="role-card" style={{ gridTemplateColumns: 'auto 34px 1fr auto', cursor: 'pointer' }}>
@@ -120,10 +204,10 @@ function Detail({ x, multi }: { x: Request; multi: boolean }) {
             </label>); })}
         </div>
         <div className="row-x" style={{ marginTop: 12 }}><span className="spacer"></span>
-          <button className="btn primary" onClick={allocate} disabled={!!busy}>{busyLabel(busy === 'allocate', 'Allocate request', 'Allocating')}</button></div>
+          <button className="btn primary" onClick={allocate} disabled={!!busy}>{busyLabel(busy === 'allocate', 'Allocate model', 'Allocating')}</button></div>
       </div></div>
-    ) : <div className="note">Routed to {person(x.lead).name} ({team?.name} team), who allocates it to an engineer.{role === 'lead' ? ' Only ' + person(x.lead).name + ' can act on it.' : ''}</div>;
-  } else if (['RND', 'ALLOCATED', 'RETURNED'].includes(x.status)) {
+    ) : <div className="note">Waiting for {person(x.lead).name} to allocate the request{role === 'lead' && mine ? ' (use Allocate request above)' : ''}.</div>;
+  } else if (['RND', 'ALLOCATED', 'RETURNED', 'REOPENED'].includes(x.status)) {
     action = role === 'rnd' && x.assignee === me ? (
       <div className="panel"><div className="panel-b row-x"><div style={{ flex: 1 }}><b>Your turn: fill the spec sheet</b>
         <div className="small sub">{x.status === 'RETURNED' ? 'The lead returned this spec with comments. Update and resubmit.' : 'Enter the model specification, then submit it for approval.'}</div></div>

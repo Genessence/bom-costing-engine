@@ -327,7 +327,7 @@ export function specFor(model: Model): Spec {
   const fill = (Object.keys(pcs) as PartSlot[]).reduce<Spec>((a, sl) => ({ ...a, ...partFill(sl, pcs[sl]) }), {});
   const has = (k: Model['features'][number]) => model.features.includes(k);
   const spec: Spec = {
-    year: '2026-27', cat: 'SAC', model: model.code, ton: tonLabel(model.k), star: model.star + 'S', type: model.type,
+    year: '2026-27', cat: 'SAC', model: model.code, ton: model.k ? tonLabel(model.k) : '', star: model.star + 'S', type: model.type,
     capFL: String(model.capFL), capHL: String(Math.round(model.capFL / 2)), capMax: String(Math.round(model.capFL * 1.15)), capMin: String(Math.round(model.capFL * 0.3)),
     iduCh: model.idu, oduCh: model.odu,
     pFL: String(model.capFL), pHL: String(Math.round(model.capFL / 2)), iseer: String(model.iseer), power: String(Math.round(model.capFL / (model.iseer * 0.86))), pStar: String(model.star),
@@ -401,7 +401,7 @@ export function quote(input: QuoteInput, ctx: QuoteCtx, opts: QuoteOptions = {})
     const mat = p.material ? MATERIAL_CODE[p.material] : undefined;
     const est = !rec && (set == null || !Number.isFinite(set)) && mat && p.weight != null && p.weight > 0 ? p.weight * R[mat] : null;
     const unitPrice = set != null && Number.isFinite(set) ? set : rec ? (priceMode === 'avg' ? rec.avg : rec.lpp) : est ?? 0;
-    const source: PartRow['source'] = set != null && Number.isFinite(set) ? 'costing' : rec ? 'lpp' : est != null ? 'estimate' : 'missing';
+    const source: PartRow['source'] = set != null && Number.isFinite(set) ? 'tentative' : rec ? 'lpp' : est != null ? 'estimate' : 'missing';
     const qty = Number.isFinite(p.qty) && p.qty > 0 ? p.qty : 1;
     return { ...p, qty, unitPrice, cost: unitPrice * qty, source };
   });

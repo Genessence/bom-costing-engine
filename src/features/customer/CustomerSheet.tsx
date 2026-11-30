@@ -9,13 +9,14 @@ import { downloadStyledXlsx } from '../../lib/styledXlsx';
 import { getLayout } from '../../domain/amber/layout';
 import { fmt } from '../../domain/format';
 import { canOpen } from '../../domain/permissions';
-import { MODELS } from '../../domain/seed';
+
 import type { Version } from '../../domain/types';
 import { useSession, useUser } from '../../state/session';
 import { useToast } from '../../state/toasts';
 import { useUiState } from '../../state/uiMemory';
+import { findModel } from '../../domain/modelRegistry';
 
-const model = (id: string) => MODELS.find((m) => m.id === id)!;
+const model = findModel;
 
 export function CustomerSheet() {
   const { verId = '' } = useParams();

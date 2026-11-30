@@ -3,12 +3,13 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { fmt } from '../domain/format';
 import { canOpen } from '../domain/permissions';
-import { MODELS, MODULES, STATUS } from '../domain/seed';
+import { MODULES, STATUS } from '../domain/seed';
 import { useResetDemo, useSwitchMode } from '../state/actions';
 import { useSession, useUser } from '../state/session';
+import { findModel } from '../domain/modelRegistry';
 
 interface Item { t: string; k: string; to?: string; act?: 'mode' | 'reset' }
-const model = (id: string) => MODELS.find((m) => m.id === id)!;
+const model = findModel;
 
 export function CommandPalette({ onClose }: { onClose(): void }) {
   const u = useUser();

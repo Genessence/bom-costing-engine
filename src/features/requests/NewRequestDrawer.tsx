@@ -1,52 +1,63 @@
-import { useMemo, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../../api';
+import { api, type UploadFile } from '../../api';
 import { Drawer } from '../../components/Drawer';
-import { Avatar, BrandDot, busyLabel, person } from '../../components/ui';
-import { MODELS, TEAMS } from '../../domain/seed';
+import { Avatar, busyLabel, person } from '../../components/ui';
+import { BRANDS, TEAMS, TODAY } from '../../domain/seed';
 import type { Priority } from '../../domain/types';
+import { readUpload, sizeText, SPEC_ACCEPT } from '../../lib/files';
 import { useSession } from '../../state/session';
 import { useToast } from '../../state/toasts';
 
-const OPEN = ['NEW', 'ALLOCATED', 'RND', 'RETURNED', 'SUBMITTED'];
-const LOGGABLE = MODELS.filter((m) => m.brand !== 'Amber CBU' || m.id === 'M-22K5S');
+const OPEN = ['NEW', 'AWAITING', 'ALLOCATED', 'RND', 'RETURNED', 'REOPENED', 'SUBMITTED'];
+const CUSTOMERS = BRANDS.filter((b) => b !== 'Amber CBU');
+type Err = { brand?: string; summary?: string; head?: string; due?: string; file?: string };
 
+/** The KAM logs what the customer asked for. No models: the R&D engineer adds them after the head allocates the request. */
 export function NewRequestDrawer({ onClose }: { onClose(): void }) {
   const { data, refresh } = useSession();
   const toast = useToast();
   const nav = useNavigate();
-  const [models, setModels] = useState<string[]>([]);
-  const [q, setQ] = useState('');
+  const [brand, setBrand] = useState('');
+  const [summary, setSummary] = useState('');
+  const [file, setFile] = useState<UploadFile | null>(null);
+  const [fileSize, setFileSize] = useState(0);
   const [head, setHead] = useState('');
-  const [via, setVia] = useState('Email from brand sourcing team');
   const [due, setDue] = useState('2026-12-02');
   const [priority, setPriority] = useState<Priority>('Medium');
-  const [note, setNote] = useState('Q4 pricing for the range. Customer wants the brand fascia and Wi-Fi option costed separately.');
-  const [attached, setAttached] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<{ models?: string; head?: string }>({});
+  const [err, setErr] = useState<Err>({});
+  const fileRef = useRef<HTMLInputElement>(null);
 
-  const shown = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    return LOGGABLE.filter((m) => !s || (m.name + ' ' + m.code + ' ' + m.brand + ' ' + m.k).toLowerCase().includes(s));
-  }, [q]);
-  const toggle = (id: string) => { setModels((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id])); setErr((e) => ({ ...e, models: undefined })); };
   const load = (h: string) => {
     const t = TEAMS.find((x) => x.head === h)!;
-    return data.requests.filter((r) => OPEN.includes(r.status) && (r.lead === h || t.members.includes(r.assignee ?? ''))).length;
+    return data.requests.filter((r) => OPEN.includes(r.status) && (r.lead === h || t.members.includes(r.assignee ?? ''))).length
+      + data.groups.filter((g) => g.lead === h && g.status !== 'ACTIVE').length;
+  };
+  const pick = async (f: File | undefined) => {
+    if (!f) return;
+    try { setFile(await readUpload(f, SPEC_ACCEPT)); setFileSize(f.size); setErr((e) => ({ ...e, file: undefined })); }
+    catch (x) { setErr((e) => ({ ...e, file: (x as Error).message })); }
+    if (fileRef.current) fileRef.current.value = '';
   };
 
   const save = async () => {
-    const e = { models: models.length ? undefined : 'Pick at least one model', head: head ? undefined : 'Pick the R&D head' };
+    const e: Err = {
+      brand: brand.trim().length >= 2 ? undefined : 'Enter the customer or brand',
+      summary: summary.trim() ? undefined : 'Summarise what the customer asked for',
+      due: due && due >= TODAY ? undefined : 'Pick a reply-by date from today on',
+      head: head ? undefined : 'Pick the R&D head',
+    };
     setErr(e);
-    if (e.models || e.head) { document.getElementById(e.models ? 'nr-q' : 'nr-head-' + TEAMS[0].head)?.focus(); return; }
+    const first = (['brand', 'summary', 'due', 'head'] as const).find((k) => e[k]);
+    if (first) { document.getElementById(first === 'head' ? 'nr-head-' + TEAMS[0].head : 'nr-' + first)?.focus(); return; }
     setBusy(true);
     try {
-      const made = await api.createRequest({ models, head, via, due, priority, note });
-      await refresh('requests', 'audit');
+      const g = await api.createRequest({ brand: brand.trim(), summary: summary.trim(), head, due, priority, attachment: file });
+      await refresh('requests', 'groups', 'audit');
       onClose();
-      toast('Logged ' + made[0].group + ' with ' + made.length + ' model' + (made.length > 1 ? 's' : '') + '. ' + person(head).name + ' has been notified.');
-      nav('/requests/' + made[0].group);
+      toast('Logged ' + g.id + ' for ' + g.brand + '. ' + person(head).name + ' has been notified to allocate it.');
+      nav('/requests/' + g.id);
     } catch (x) {
       toast((x as Error).message, true);
       setBusy(false);
@@ -55,24 +66,38 @@ export function NewRequestDrawer({ onClose }: { onClose(): void }) {
 
   return (
     <Drawer title="Log a customer request" onClose={onClose}
-      footer={<div className="row-x"><span className="small muted">{models.length} model{models.length === 1 ? '' : 's'}{head ? ' · ' + person(head).name : ''}</span><span className="spacer"></span><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={save} disabled={busy}>{busyLabel(busy, 'Log request', 'Logging')}</button></div>}>
-      <div className="field"><label htmlFor="nr-q">Models on this request <span className="muted small">(pick one or more)</span></label>
-        <input className="inp" id="nr-q" placeholder="Search brand, model code or rating" value={q} onChange={(e) => setQ(e.target.value)} aria-describedby={err.models ? 'nr-models-err' : undefined} aria-controls="nr-models" />
-        {models.length ? <div className="row-x" style={{ flexWrap: 'wrap', gap: 6, marginTop: 6 }} aria-label="Picked models">
-          {models.map((id) => { const m = MODELS.find((x) => x.id === id)!; return <button key={id} type="button" className="chip-x" onClick={() => toggle(id)}>{m.code}<span aria-hidden="true"> ×</span><span className="sr-only"> remove</span></button>; })}
-        </div> : null}
-        <div className="pick-list" id="nr-models" role="group" aria-label="Models">
-          {shown.map((m) => (
-            <label key={m.id} className={'pick ' + (models.includes(m.id) ? 'on' : '')}>
-              <input type="checkbox" checked={models.includes(m.id)} onChange={() => toggle(m.id)} />
-              <BrandDot b={m.brand} /><span className="small">{m.name.replace(m.brand + ' ', '')}</span><span className="small muted num" style={{ marginLeft: 'auto' }}>{m.code}</span>
-            </label>
-          ))}
-          {!shown.length ? <div className="small muted" style={{ padding: 8 }}>No models match "{q}".</div> : null}
-        </div>
-        {err.models ? <span className="small warn-t" id="nr-models-err" role="alert">{err.models}</span> : null}
+      footer={<div className="row-x"><span className="small muted">{head ? 'To ' + person(head).name : 'Pick an R&D head'}{file ? ' · 1 attachment' : ''}</span><span className="spacer"></span><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={save} disabled={busy}>{busyLabel(busy, 'Log request', 'Logging')}</button></div>}>
+      <p className="small sub" style={{ marginTop: 0 }}>Log what the customer asked for. The R&amp;D head allocates it to an engineer, who adds the models (one or more) and fills a spec sheet for each.</p>
+      <div className="field"><label htmlFor="nr-brand">Customer / brand</label>
+        <input className="inp" id="nr-brand" list="nr-brands" value={brand} maxLength={40} autoComplete="off" placeholder="Daikin, Voltas, a new brand…"
+          aria-invalid={err.brand ? true : undefined} aria-describedby={err.brand ? 'nr-brand-err' : undefined} onChange={(e) => { setBrand(e.target.value); setErr((x) => ({ ...x, brand: undefined })); }} />
+        <datalist id="nr-brands">{CUSTOMERS.map((b) => <option key={b} value={b} />)}</datalist>
+        {err.brand ? <span className="small warn-t" id="nr-brand-err" role="alert">{err.brand}</span> : null}
       </div>
-      <div className="field"><label id="nr-head-l">Route to R&amp;D head</label>
+      <div className="field"><label htmlFor="nr-summary">Summary of the requirement</label>
+        <textarea className="inp" id="nr-summary" rows={4} maxLength={1000} value={summary} placeholder="e.g. 18K and 22K 5-star split for the 2027 range, Wi-Fi as an option, Q1 pricing."
+          aria-invalid={err.summary ? true : undefined} aria-describedby={err.summary ? 'nr-summary-err' : undefined} onChange={(e) => { setSummary(e.target.value); setErr((x) => ({ ...x, summary: undefined })); }} />
+        {err.summary ? <span className="small warn-t" id="nr-summary-err" role="alert">{err.summary}</span> : null}
+      </div>
+      <div className="field"><span className="lbl" id="nr-file-l">Customer's spec sheet <span className="muted small">(PDF or Excel, up to 1.5 MB, optional)</span></span>
+        <input ref={fileRef} type="file" accept={SPEC_ACCEPT} className="sr-only" id="nr-file" tabIndex={-1} aria-hidden="true" onChange={(e) => void pick(e.target.files?.[0])} />
+        {file ? (
+          <div className="row-x att-row"><span aria-hidden="true">📎</span><b className="small">{file.name}</b><span className="small muted">{sizeText(fileSize)}</span><span className="spacer"></span>
+            <button type="button" className="btn sm" onClick={() => fileRef.current?.click()}>Replace</button>
+            <button type="button" className="btn sm ghost" onClick={() => setFile(null)}>Remove<span className="sr-only"> {file.name}</span></button></div>
+        ) : <button type="button" className="upload" aria-labelledby="nr-file-l" aria-describedby={err.file ? 'nr-file-err' : undefined} onClick={() => fileRef.current?.click()}>Attach the customer's spec sheet</button>}
+        {err.file ? <span className="small warn-t" id="nr-file-err" role="alert">{err.file}</span> : null}
+      </div>
+      <div className="grid g2">
+        <div className="field"><label htmlFor="nr-due">Reply by</label><input className="inp" type="date" id="nr-due" min={TODAY} value={due}
+          aria-invalid={err.due ? true : undefined} aria-describedby={err.due ? 'nr-due-err' : undefined} onChange={(e) => { setDue(e.target.value); setErr((x) => ({ ...x, due: undefined })); }} />
+          {err.due ? <span className="small warn-t" id="nr-due-err" role="alert">{err.due}</span> : null}</div>
+        <div className="field"><span className="lbl" id="nr-pri-l">Priority</span>
+          <div className="seg" id="nr-pri" role="radiogroup" aria-labelledby="nr-pri-l">
+            {(['High', 'Medium', 'Low'] as Priority[]).map((p) => <button key={p} type="button" className={priority === p ? 'on' : ''} role="radio" aria-checked={priority === p} onClick={() => setPriority(p)}>{p}</button>)}
+          </div></div>
+      </div>
+      <div className="field"><span className="lbl" id="nr-head-l">Route to R&amp;D head</span>
         <div className="grid" style={{ gap: 8 }} role="radiogroup" aria-labelledby="nr-head-l" aria-describedby={err.head ? 'nr-head-err' : undefined}>
           {TEAMS.map((t) => { const n = load(t.head); return (
             <label key={t.head} className={'role-card head-card ' + (head === t.head ? 'on' : '')} style={{ gridTemplateColumns: 'auto 34px 1fr auto', cursor: 'pointer' }}>
@@ -86,18 +111,6 @@ export function NewRequestDrawer({ onClose }: { onClose(): void }) {
         </div>
         {err.head ? <span className="small warn-t" id="nr-head-err" role="alert">{err.head}</span> : null}
       </div>
-      <div className="grid g2">
-        <div className="field"><label htmlFor="nr-via">Received via</label><input className="inp" id="nr-via" value={via} onChange={(e) => setVia(e.target.value)} /></div>
-        <div className="field"><label htmlFor="nr-due">Reply due by</label><input className="inp" type="date" id="nr-due" value={due} onChange={(e) => setDue(e.target.value)} /></div>
-      </div>
-      <div className="field"><label id="nr-pri-l">Priority</label>
-        <div className="seg" id="nr-pri" role="radiogroup" aria-labelledby="nr-pri-l">
-          {(['High', 'Medium', 'Low'] as Priority[]).map((p) => <button key={p} className={priority === p ? 'on' : ''} role="radio" aria-checked={priority === p} onClick={() => setPriority(p)}>{p}</button>)}
-        </div></div>
-      <div className="field"><label htmlFor="nr-note">What the customer asked for</label><textarea className="inp" id="nr-note" rows={3} value={note} onChange={(e) => setNote(e.target.value)} /></div>
-      <button type="button" className="upload" id="nr-att" onClick={() => setAttached(true)}>
-        {attached ? <>📎 Customer_spec_request.pdf <span className="muted small">(312 KB, attached)</span></> : "Attach the customer's email or spec PDF"}
-      </button>
     </Drawer>
   );
 }

@@ -8,8 +8,9 @@ import { quartersOf, ratesFor, type PrLine } from '../domain/pr';
 import { useUiState } from './uiMemory';
 import { COMMODITIES, FEATURE_PRICES, MODELS, QUARTER_BASIS } from '../domain/seed';
 import type {
-  ApprovedPart, AuditEvent, FeaturePrices, LppMap, Notification, Person, QuoteCtx, RateMode, RateSnapshot, Request, Scenario, Version,
+  ApprovedPart, AuditEvent, CustomerRequest, FeaturePrices, LppMap, Model, Notification, Person, QuoteCtx, RateMode, RateSnapshot, Request, Scenario, Version,
 } from '../domain/types';
+import { registerModels } from '../domain/modelRegistry';
 
 export interface Data {
   requests: Request[];
@@ -29,8 +30,12 @@ export interface Data {
   cpLib: CpPrice[];
   /** Purchase Requisition lines. Costing only. */
   prLines: PrLine[];
+  /** Customer requests as logged (a request with no models yet only exists here). */
+  groups: CustomerRequest[];
+  /** Model master: seeded models and the ones R&D added (registered for lookups by id). */
+  catalog: Model[];
 }
-const EMPTY: Data = { requests: [], versions: [], scenarios: [], audit: [], com: null, parts: [], lpp: {}, features: null, notifs: [], cpLib: [], prLines: [] };
+const EMPTY: Data = { requests: [], versions: [], scenarios: [], audit: [], com: null, parts: [], lpp: {}, features: null, notifs: [], cpLib: [], prLines: [], groups: [], catalog: [] };
 export const SEED_MANUAL = Object.fromEntries(COMMODITIES.map((c) => [c.code, c.q3])) as RateSnapshot;
 
 interface Session {
@@ -86,6 +91,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       case 'notifs': return { notifs: await api.notifications() };
       case 'cpLib': return { cpLib: await api.cpLibrary() };
       case 'prLines': return { prLines: await api.prLines() };
+      case 'groups': return { groups: await api.customerRequests() };
+      case 'catalog': { const { models } = await api.models(); registerModels(models); return { catalog: models }; }
     }
   }, []);
 
@@ -97,7 +104,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (uid: string) => {
     const r = await api.login(uid);
     const costing = r.user.role === 'costing';
-    const first: (keyof Data)[] = ['requests', 'audit', 'parts', 'notifs'];
+    const first: (keyof Data)[] = ['requests', 'groups', 'catalog', 'audit', 'parts', 'notifs'];
     if (costing) first.push('versions', 'com', 'scenarios', 'features', 'cpLib', 'prLines');
     const loaded = Object.assign({ ...EMPTY }, ...(await Promise.all(first.map((k) => fetchKey(k, 'aicm', EMPTY))))) as Data;
     if (costing) Object.assign(loaded, await fetchKey('lpp', 'aicm', loaded));

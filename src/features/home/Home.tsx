@@ -4,12 +4,13 @@ import { Avatar, BrandDot, Loaded, person, StatusPill } from '../../components/u
 import { LineChart } from '../../components/charts/LineChart';
 import { quoteModel } from '../../domain/engine';
 import { fmt } from '../../domain/format';
-import { queueFor } from '../../domain/permissions';
+import { queueFor, queueForGroup } from '../../domain/permissions';
 import { COLORS, COMMODITIES, MODELS } from '../../domain/seed';
 import type { RoleId, Status } from '../../domain/types';
 import { useSession, useUser } from '../../state/session';
 import { useLoad } from '../../state/useLoad';
 import { NewRequestDrawer } from '../requests/NewRequestDrawer';
+import { findModel } from '../../domain/modelRegistry';
 
 const GREET: Record<RoleId, string> = {
   kam: 'Requests you logged and what has gone back to brands.',
@@ -18,21 +19,25 @@ const GREET: Record<RoleId, string> = {
   costing: 'Approved specs ready for costing, and commodity moves that change your quotes.',
   admin: 'Users, access and the audit trail.',
 };
-const STAGES: [string, Status[]][] = [['Logged', ['NEW']], ['With R&D', ['ALLOCATED', 'RND', 'RETURNED']], ['Awaiting approval', ['SUBMITTED']], ['Approved', ['APPROVED']], ['Costing', ['COSTING']], ['Ready to send', ['COSTED']], ['Sent', ['SENT']]];
-const model = (id: string) => MODELS.find((m) => m.id === id)!;
+const STAGES: [string, Status[]][] = [['Logged', ['NEW']], ['With R&D', ['AWAITING', 'ALLOCATED', 'RND', 'RETURNED', 'REOPENED']], ['Awaiting approval', ['SUBMITTED']], ['Approved', ['APPROVED']], ['Costing', ['COSTING']], ['Ready to send', ['COSTED']], ['Sent', ['SENT']]];
+const model = findModel;
 
 export function Home() {
   const u = useUser();
   const { data, ctx, mode, refresh } = useSession();
   const nav = useNavigate();
   const [drawer, setDrawer] = useState(false);
-  const state = useLoad(() => refresh('requests', 'audit'), []);
+  const state = useLoad(() => refresh('requests', 'groups', 'audit'), []);
   const canLog = ['kam', 'costing', 'lead'].includes(u.role);
 
   return (
     <Loaded state={state} text="Loading your workspace">{() => {
       const reqs = data.requests;
       const mine = reqs.filter((r) => queueFor(u, r));
+      // Customer requests with no models yet: the head allocates them, the engineer adds the models.
+      const empty = data.groups.filter((g) => !reqs.some((r) => r.group === g.id));
+      const mineG = empty.filter((g) => queueForGroup(u, g));
+      const stageOf = (st: Status[]) => reqs.filter((x) => st.includes(x.status)).length + empty.filter((g) => st.includes(g.status === 'AWAITING' ? 'AWAITING' : 'NEW')).length;
       const cu = COMMODITIES.find((c) => c.code === 'CU')!;
       const rows = u.role === 'costing'
         ? MODELS.map((m) => { const c = quoteModel(m, ctx); return { m, total: c.total, cuShare: c.byMat.CU / c.material }; }).sort((a, b) => b.cuShare - a.cuShare)
@@ -46,8 +51,8 @@ export function Home() {
           <div className="panel" style={{ padding: 4, marginBottom: 16 }}>
             <div className="pipe">
               {STAGES.map(([l, s]) => (
-                <div key={l} className={'stg ' + (s.some((x) => mine.find((m) => m.status === x)) ? 'hot' : '')}>
-                  <b className="num">{reqs.filter((x) => s.includes(x.status)).length}</b><span>{l}</span>
+                <div key={l} className={'stg ' + (s.some((x) => mine.find((m) => m.status === x) || mineG.find((g) => (g.status === 'AWAITING' ? 'AWAITING' : 'NEW') === x)) ? 'hot' : '')}>
+                  <b className="num">{stageOf(s)}</b><span>{l}</span>
                 </div>
               ))}
             </div>
@@ -55,10 +60,17 @@ export function Home() {
           <div className="grid g-main">
             <div className="grid" style={{ alignContent: 'start' }}>
               <div className="panel">
-                <div className="panel-h"><h3>Needs your action</h3><span className={'chip ' + (mine.length ? 'warn' : 'mint')}>{mine.length} open</span></div>
+                <div className="panel-h"><h3>Needs your action</h3><span className={'chip ' + (mine.length + mineG.length ? 'warn' : 'mint')}>{mine.length + mineG.length} open</span></div>
                 <div className="panel-b">
-                  {mine.length ? (
+                  {mine.length + mineG.length ? (
                     <table className="tbl"><tbody>
+                      {mineG.map((g) => (
+                        <tr key={g.id} className="click" tabIndex={0} onClick={() => nav('/requests/' + g.id)} onKeyDown={(e) => { if (e.key === 'Enter') nav('/requests/' + g.id); }}>
+                          <td style={{ width: 120 }}><b className="num">{g.id}</b></td>
+                          <td>{g.brand}<div className="small muted">{g.status === 'NEW' ? 'Allocate to an engineer' : 'Add the models'}{g.attachment ? ' · 📎 spec attached' : ''}</div></td>
+                          <td><StatusPill s={g.status === 'AWAITING' ? 'AWAITING' : 'NEW'} /></td>
+                          <td className="r small muted">Due {g.due}</td>
+                        </tr>))}
                       {mine.map((x) => { const m = model(x.model); return (
                         <tr key={x.id} className="click" tabIndex={0} onClick={() => nav('/requests/' + x.id)} onKeyDown={(e) => { if (e.key === 'Enter') nav('/requests/' + x.id); }}>
                           <td style={{ width: 120 }}><b className="num">{x.id}</b></td>
