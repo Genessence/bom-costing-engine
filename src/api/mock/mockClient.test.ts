@@ -281,7 +281,7 @@ describe('mock API', () => {
     const r2 = await api.submitSpec(id);
     expect(r2.revisions.map((r) => r.n)).toEqual([1, 2]);
     await api.login('rahul');
-    const mail = (await api.outbox())[0];
+    const mail = (await api.outbox()).find((m) => m.kind === 'submit')!;
     expect(mail).toMatchObject({ kind: 'submit', to: ['rahul@ambergroupindia.example'], cc: ['navdeep@ambergroupindia.example'] });
     expect(mail.subject).toMatch(/Rev 2 submitted/);
     expect(mail.body).toMatch(/Indoor Noise: .* → 39/);
