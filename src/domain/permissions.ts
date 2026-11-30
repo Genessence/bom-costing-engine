@@ -8,7 +8,7 @@ export const canOpen = (role: RoleId, mod: ModuleId | 'customer'): boolean => {
 };
 
 export type Action =
-  | 'request:create' | 'request:allocate' | 'spec:edit' | 'spec:submit' | 'spec:decide' | 'spec:internal'
+  | 'request:create' | 'request:allocate' | 'spec:edit' | 'spec:submit' | 'spec:decide' | 'spec:internal' | 'spec:requestChange'
   | 'costing:read' | 'costing:write' | 'commodities:write' | 'features:write' | 'sap:read' | 'simulation:write'
   | 'mail:send' | 'timeline:edit' | 'admin:read' | 'brands:read'
   | 'request:addModels' | 'mdm:read' | 'mdm:write' | 'model:criteria' | 'adjust:write' | 'version:final' | 'request:reopen' | 'activity:read';
@@ -19,7 +19,9 @@ const ACTIONS: Record<Action, RoleId[]> = {
   'spec:edit': ['rnd'],
   'spec:submit': ['rnd'],
   'spec:decide': ['lead'],
-  'spec:internal': ['costing'],
+  // Since the 27 Nov review nobody writes the internal rows: they are generated from the spec on every R&D save.
+  'spec:internal': [],
+  'spec:requestChange': ['costing'],
   'costing:read': ['costing'],
   'costing:write': ['costing'],
   'commodities:write': ['costing'],

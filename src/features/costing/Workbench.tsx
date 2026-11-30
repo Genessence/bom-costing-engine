@@ -78,7 +78,6 @@ function Bench({ x }: { x: Request }) {
   const [saving, setSaving] = useState(false);
 
   const spec = { ...x.spec };
-  (Object.keys(w.feat) as FeatureKey[]).forEach((k) => { spec[featureKey(k)] = w.feat[k] ? 'Yes' : 'No'; });
   const input: QuoteInput = { spec, changes: x.changes, parts: x.parts };
   const opts = { priceMode: w.priceMode };
   const c = quote(input, ctx, opts);
@@ -135,10 +134,6 @@ function Bench({ x }: { x: Request }) {
     const v = money(raw, false);
     if (v === undefined) return 'Enter a price of zero or more';
     return saveEntry({ partPrice: { [id]: v } });
-  };
-  const toggleFeature = (k: FeatureKey, on: boolean) => {
-    upd({ feat: { ...w.feat, [k]: on } });
-    toast((on ? 'Added ' : 'Removed ') + FEATURES.find((f) => f.k === k)!.label + ' on this quote');
   };
   const [adderEdit, setAdderEdit] = useState<FeatureKey | null>(null);
   const setFeaturePrice = async (k: FeatureKey, raw: string): Promise<string | null> => {
@@ -254,15 +249,14 @@ function Bench({ x }: { x: Request }) {
 
           <div className="panel"><div className="panel-h"><h3>Cost-impact features</h3><span className="chip">{c.featureRows.length} on</span></div>
             <div className="panel-b" style={{ overflowX: 'auto' }}>
-              <p className="small sub" style={{ marginTop: 0 }}>Switching a feature changes this quote straight away. The adder price is shared by every quote, so editing it asks first.</p>
-              <table className="tbl"><thead><tr><th>Feature</th><th>On this quote</th><th className="r">Adder per set</th></tr></thead><tbody>
+              <p className="small sub" style={{ marginTop: 0 }}>Features come from R&amp;D's spec (read-only here; use Request change on the spec to ask for a change). The adder price is shared by every quote, so editing it asks first.</p>
+              <table className="tbl"><thead><tr><th>Feature</th><th>In the spec</th><th className="r">Adder per set</th></tr></thead><tbody>
                 {FEATURES.map((f) => {
                   const on = /^yes/i.test(spec[featureKey(f.k)] || '');
-                  const changed = f.k in w.feat;
                   return (
                     <tr key={f.k}>
-                      <td><b>{f.label}</b>{changed ? <div className="small cu-t">Changed on this quote (spec says {x.spec[featureKey(f.k)] || 'blank'})</div> : null}</td>
-                      <td><label className="switch"><input type="checkbox" role="switch" checked={on} aria-label={f.label + ' on this quote'} onChange={(e) => toggleFeature(f.k, e.target.checked)} /><span aria-hidden="true">{on ? 'Yes' : 'No'}</span></label></td>
+                      <td><b>{f.label}</b></td>
+                      <td>{on ? <span className="chip mint">Yes</span> : <span className="chip">No</span>}</td>
                       <td className="r">{adderEdit === f.k
                         ? <span className="adder-edit"><MoneyCell key={f.k + ':' + ctx.features[f.k]} id={'fa-' + f.k} label={'Adder price for ' + f.label + ', applies to all quotes'} value={ctx.features[f.k]} autoFocus onCommit={(v) => setFeaturePrice(f.k, v)} onCancel={() => setAdderEdit(null)} />
                             <span className="small sub">Applies to every quote. Enter saves, Esc cancels.</span></span>

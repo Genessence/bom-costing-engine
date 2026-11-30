@@ -11,7 +11,7 @@ import { RemarksPanel, RevisionsPanel, WhatChangedPanel } from './SpecSide';
 import { costingSpecRows } from '../../domain/costingSpecs';
 import { isChanged, liveBaseline, liveChanges } from '../../domain/revisions';
 import {
-  computedValue, internalSummary, isTbd, partFill, quote, rowDef, rowVisible, specLabel, validateSpec, type SpecRowDef,
+  computedValue, isTbd, partFill, quote, rowDef, rowVisible, specLabel, validateSpec, type SpecRowDef,
 } from '../../domain/engine';
 import { fmt } from '../../domain/format';
 import { canEditSpec, canRecheck, canRemark, seesCosts } from '../../domain/permissions';
@@ -214,13 +214,6 @@ function Sheet({ x }: { x: Request }) {
     } catch (e) { toast((e as Error).message, true); }
     setBusy(null);
   };
-  const regenerate = () => {
-    const gen = internalSummary(spec);
-    const next: Record<string, string> = {};
-    Object.entries(gen).forEach(([k, v]) => { if (k !== 'iFan' && v !== (x.spec[k] ?? '')) next[k] = v; });
-    setInternal(next);
-    toast(Object.keys(next).length ? Object.keys(next).length + ' summary rows regenerated from the spec rows. Save to keep them.' : 'The summary already matches the spec rows');
-  };
 
   const pickFile = async (f: File | undefined) => {
     if (!f) return;
@@ -284,7 +277,7 @@ function Sheet({ x }: { x: Request }) {
         </div>
       </div>
       {!editable
-        ? <div className="note" style={{ marginBottom: 12 }}>{role === 'rnd' ? 'This spec is read-only: it is not assigned to you, or it has already been submitted.' : 'Read-only for ' + ROLES[role].label + '. Only the assigned R&D engineer can edit specifications.'}{costs ? ' You can edit the internal costing summary at the bottom.' : ''}</div>
+        ? <div className="note" style={{ marginBottom: 12 }}>{role === 'rnd' ? 'This spec is read-only: it is not assigned to you, or it has already been submitted.' : 'Read-only for ' + ROLES[role].label + '. Only the assigned R&D engineer can edit specifications.'}{costs ? ' To change a value, pin a remark to the cell, or use Request change on the workbench\'s Costing Specifications.' : ''}</div>
         : <div className="note" style={{ marginBottom: 12 }}>Edit any field. Changed fields turn copper; saving writes each change to the audit log. Type TBD or TBC where a value isn't known yet; a TBD needs an owner and a due date before the lead can approve.</div>}
 
       {confirmSubmit ? (
@@ -344,14 +337,13 @@ function Sheet({ x }: { x: Request }) {
                   {b.sub ? <span className="small muted">{b.sub}</span> : null}
                   {isInternal ? <>
                     <span className="chip warn">Costing only</span>
-                    <button className="btn sm" onClick={regenerate}>Regenerate from rows</button>
-                    <button className="btn sm primary" onClick={saveInternal} disabled={!nInternal || !!busy}>{busyLabel(busy === 'internal', nInternal ? 'Save ' + nInternal + ' row' + (nInternal > 1 ? 's' : '') : 'Save summary', 'Saving')}</button>
+                    <span className="small muted">Generated from the spec rows on every R&amp;D save. Read-only.</span>
                   </> : null}
                 </div>
                 {b.picture ? <div className="sf-pic"><CategoryPicture file={b.picture.file} label={b.picture.label || b.title} /></div> : null}
                 <div className="sf-fields">
                   {fs.map(({ f, def }) => {
-                    const ro = isInternal ? !costs : !editable || def.kind === 'computed';
+                    const ro = isInternal || !editable || def.kind === 'computed';
                     const val = def.kind === 'computed' ? computedValue(def.k, spec) : spec[def.k] ?? '';
                     const changed = isInternal ? def.k in internal : def.k in draft;
                     const hidden = !rowVisible(def, spec);

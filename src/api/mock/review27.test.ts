@@ -9,7 +9,9 @@ import { FEATURE_PRICES, MODELS } from '../../domain/seed';
 import { scoreModels } from '../../domain/similar';
 
 import { prefillSpec } from '../../domain/prefill';
-import { validateSpec } from '../../domain/engine';
+import { INTERNAL_KEYS, validateSpec } from '../../domain/engine';
+import { autoCostingSpecs, costingSpecRows } from '../../domain/costingSpecs';
+import { readFileSync } from 'node:fs';
 import type { Request } from '../../domain/types';
 
 /** Save a version at the server's own total (the 409 tells us the figure). */
@@ -194,5 +196,69 @@ describe('reference model optional, prefill from a reference', () => {
   it('the reference is no longer a completeness blocker', () => {
     const spec = { ...MODELS[0].criteria }; // anything with baseModel blank
     expect(validateSpec({ ...spec, baseModel: '' }, {}).requiredBlank).not.toContain('baseModel');
+  });
+});
+
+describe('Costing cannot edit specs', () => {
+  it('every spec write from a non-R&D role is a 403; R&D saves regenerate the Costing Specifications', async () => {
+    const api = mk();
+    const id = 'REQ-2611-019-M1'; // at RND, Ritika's
+    for (const who of ['vivek', 'rahul', 'navdeep', 'admin']) {
+      await api.login(who);
+      await expect(api.saveSpec(id, { fields: { iseer: '4.4' } })).rejects.toMatchObject({ status: 403 });
+      await expect(api.saveInternal(id, { iEva: 'x' })).rejects.toMatchObject({ status: 403 });
+      await expect(api.submitSpec(id)).rejects.toMatchObject({ status: 403 });
+    }
+    await api.login('ritika');
+    const r = await api.saveSpec(id, { fields: { evWall: '0.28' } });
+    expect(r.status).toBe('RND');
+    await api.login('vivek');
+    const full = (await api.requests()).find((x) => x.id === id)!;
+    const auto = autoCostingSpecs(full.spec);
+    expect(full.spec.iEva).toBe(auto.iEva);
+    expect(costingSpecRows(full.spec).filter((x) => x.overridden)).toEqual([]);
+  });
+
+  it('a version is priced from the spec as R&D wrote it (feature toggles from Costing are ignored)', async () => {
+    const api = mk();
+    await api.login('vivek');
+    const id = 'REQ-2611-014-M1';
+    const before = (await api.requests()).find((x) => x.id === id)!;
+    const flipped = Object.fromEntries(Object.entries(before.spec).map(([k, v]) => [k, /^f[A-Z]/.test(k) && /^(Yes|No)$/.test(v) ? (v === 'Yes' ? 'No' : 'Yes') : v]));
+    const v = await saveAtServerTotal(api, id, { input: { spec: flipped, changes: before.changes, parts: before.parts } });
+    expect(v.input.spec).toEqual(before.spec);
+  });
+
+  it('"Request change from R&D" pins a remark to the cell, notifies the engineer and head, and shows in What changed', async () => {
+    const api = mk();
+    const id = 'REQ-2611-019-M1';
+    await api.login('ritika');
+    await expect(api.requestSpecChange(id, { key: 'evWall', text: 'x' })).rejects.toMatchObject({ status: 403 });
+    await api.login('vivek');
+    await expect(api.requestSpecChange(id, { key: 'iEva', text: 'x' })).rejects.toMatchObject({ status: 400 }); // internal rows aren't R&D cells
+    await expect(api.requestSpecChange(id, { key: 'evWall', text: 'costs ₹40 more per set' })).rejects.toMatchObject({ status: 400 }); // no prices to R&D
+    const r = await api.requestSpecChange(id, { key: 'evWall', text: 'Evaporator: wall 0.21 does not match the 0.24 summary; please confirm' });
+    const m = r.remarks[r.remarks.length - 1];
+    expect(m).toMatchObject({ key: 'evWall', change: true, who: 'vivek' });
+    expect(m.priv).toBeUndefined();
+    for (const who of ['ritika', 'navdeep']) {
+      await api.login(who);
+      const n = (await api.notifications()).find((x) => x.kind === 'change')!;
+      expect(n).toMatchObject({ rm: id, key: 'evWall' });
+      expect(n.title).toMatch(/Change requested/);
+      expect((await api.requests()).find((x) => x.id === id)!.remarks.some((q) => q.change && q.key === 'evWall')).toBe(true);
+    }
+    const { whatChanged } = await import('../../domain/whatChanged');
+    const ev = whatChanged(r).find((e) => e.kind === 'remark' && e.key === 'evWall')!;
+    expect(ev.title).toMatch(/^Change requested by Costing on /);
+    expect(ev.detail[0]).toMatch(/please confirm/);
+  });
+
+  it('the Costing Specifications card has no override (source check)', () => {
+    const src = readFileSync(new URL('../../features/costing/CostingSpecsCard.tsx', import.meta.url), 'utf8');
+    expect(src).not.toMatch(/saveInternal|Override|✎|↺/);
+    expect(src).toMatch(/requestSpecChange/);
+    expect(src).toMatch(/\?cell=/); // the read-only jump stays
+    expect(INTERNAL_KEYS.length).toBeGreaterThan(5);
   });
 });

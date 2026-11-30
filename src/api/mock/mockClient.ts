@@ -5,12 +5,12 @@
 import { PREFILL_KEYS } from '../../domain/prefill';
 import { INTERNAL_KEYS, ALL_ROWS, computedValue, specFor, internalFlagsOf, isTbc, isTbd, num, quote, rowDef, specLabel, validateSpec } from '../../domain/engine';
 import { can, canEditSpec, canRecheck, canRemark, COSTABLE_STATUSES, isHeadOf, seesCosts, type Action } from '../../domain/permissions';
-import { APPROVED_PARTS, refModelById, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, COSTING_TEAM, emailOf, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, rmId, SAP_LPP, TEAMS, TODAY, UPLOAD_SHEET } from '../../domain/seed';
+import { APPROVED_PARTS, refModelById, COMMODITIES, FEATURES, IDU_CHASSIS, COSTING_TEAM, emailOf, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, rmId, SAP_LPP, TEAMS, TODAY, UPLOAD_SHEET } from '../../domain/seed';
 import { CRITERION_KEYS, criterionLabel, findValue, usage, valueId } from '../../domain/criteria';
 import { customModel, defaultCode, defaultName, newModelSpec } from '../../domain/newModel';
 import { scoreModels } from '../../domain/similar';
 import { isIsoDate } from '../../domain/timeline';
-import type { ApprovedSpec, BrandSummary, ChangePoint, Criteria, PartSlot, CustomerRequest, FeatureKey, FileMeta, LppMap, Milestone, Model, NewPart, Notification, OutboxMail, Person, PicSlot, Priority, Request, Scenario, SimilarHit, Spec, Version } from '../../domain/types';
+import type { ApprovedSpec, BrandSummary, ChangePoint, Criteria, PartSlot, CustomerRequest, FeatureKey, FileMeta, LppMap, Milestone, Model, NewPart, Notification, OutboxMail, Person, PicSlot, Priority, Remark, Request, Scenario, SimilarHit, Spec, Version } from '../../domain/types';
 import { ApiError, type ApiClient, type SpecPatch, type UploadFile } from '../client';
 import { tracked } from '../inspector';
 import { getItem, matchPart, searchItems } from '../../domain/itemMaster';
@@ -415,6 +415,8 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
           n++;
         });
         if (fields.capFL != null) r.spec.capHL = computedValue('capHL', r.spec);
+        // The Costing Specifications rows are generated from the spec only (nobody overrides them).
+        if (n) Object.assign(r.spec, autoCostingSpecs(r.spec));
         if (changes) { r.specLog.push({ t: nowStamp(), who: u.id, k: 'changes', from: r.changes.length + ' rows', to: changes.length + ' rows' }); r.changes = changes; n++; }
         if (parts) { r.specLog.push({ t: nowStamp(), who: u.id, k: 'parts', from: r.parts.length + ' rows', to: parts.length + ' rows' }); r.parts = parts; n++; }
         if (patch.tbd) Object.entries(patch.tbd).forEach(([k, t]) => { if (t) r.tbd[k] = { owner: t.owner, due: t.due }; else delete r.tbd[k]; });
@@ -462,7 +464,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
 
     saveInternal: (id, fields) =>
       call('PUT', '/api/requests/' + id + '/spec/internal', () => {
-        const u = allow('spec:internal', 'Only the costing team can edit the internal costing section');
+        const u = allow('spec:internal', 'Specs are written by R&D only. The Costing Specifications are generated from the spec; use "Request change from R&D".');
         const r = req(id);
         if (r.status === 'SENT') throw new ApiError(409, 'The quote has been sent; the internal summary is locked so it can be reproduced');
         Object.entries(fields).forEach(([k, v]) => {
@@ -700,10 +702,9 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         const snap = payload.snap;
         if (!snap || !COMMODITIES.every((c) => own(snap, c.code) && Number.isFinite(snap[c.code]) && snap[c.code] > 0)) throw new ApiError(400, 'The rate snapshot needs every commodity as a positive number');
         const priceMode = payload.priceMode === 'avg' ? 'avg' : 'lpp';
-        // Never trust the client's figures: rebuild the input from the stored request (only feature Yes/No may be
-        // toggled on the quote), price it with the server's LPP and feature prices, and check the total matches.
+        // Never trust the client's figures: rebuild the input from the stored request exactly as R&D wrote it (Costing
+        // can't change the spec, feature Yes/No included), price it with the server's LPP and feature prices, and check the total.
         const spec = { ...r.spec };
-        FEATURES.forEach((f) => { const v = payload.input.spec[featureKey(f.k)]; if (v === 'Yes' || v === 'No') spec[featureKey(f.k)] = v; });
         const input = { spec, changes: r.changes.map((c) => ({ ...c })), parts: r.parts.map((p) => ({ ...p })) };
         const lpp = { ...SAP_LPP }, features = { ...DB.featurePrices };
         const cpLines = DB.prLines.filter((l) => l.pc.startsWith('CMP-'));
@@ -789,6 +790,24 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         audit(u.id, 'Emailed customer sheet v' + v.v + ' to ' + v.sentTo, v.req);
         return v;
       }, 900),
+
+    requestSpecChange: (id, input) =>
+      call('POST', '/api/requests/' + id + '/change-requests', () => {
+        const u = allow('spec:requestChange', 'Only Costing requests spec changes from R&D');
+        const r = req(id);
+        const key = typeof input?.key === 'string' ? input.key : '';
+        if (!(EDITABLE_KEYS.has(key) || key === 'baseModel')) throw new ApiError(400, 'Pick the spec cell R&D should change');
+        const text = typeof input.text === 'string' ? input.text.trim() : '';
+        if (!text || text.length > 1000) throw new ApiError(400, 'Say what should change (1 to 1000 characters)');
+        // It goes to R&D, so it must not carry prices.
+        if (MONEY_NOTE.test(text) || new RegExp(MONEY_TEXT.source, 'i').test(text) || /\b(rs\.?|inr|price|cost|margin)\b/i.test(text)) throw new ApiError(400, 'A change request goes to R&D: leave prices and costs out of it');
+        const m: Remark = { id: 'RM-' + ++seq, t: nowStamp(), who: u.id, text, key, change: true };
+        r.remarks.push(m);
+        const label = key === 'baseModel' ? 'Reference model' : specLabel(key);
+        notify([r.assignee ?? '', r.lead ?? ''].filter((p) => p && own(PEOPLE, p)), { kind: 'change', title: 'Change requested: ' + modelCode(r) + ', ' + label, body: u.name + ' asks: ' + text.slice(0, 240), rm: r.id, key });
+        audit(u.id, 'Requested a spec change from R&D: ' + label, id);
+        return out(r);
+      }, 250),
 
     addRemark: (id, input) =>
       call('POST', '/api/requests/' + id + '/remarks', () => {
@@ -1014,7 +1033,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         // Customer rows only: the internal costing summary never leaves for R&D or the KAM.
         return Object.fromEntries(Object.entries(specFor(m)).filter(([k]) => !INTERNAL.has(k))) as Spec;
       }, 160),
-    requestSpecChange: () => notYet(), activity: () => notYet(),
+    activity: () => notYet(),
     adjustments: () => notYet(), saveAdjustment: () => notYet(), cancelAdjustment: () => notYet(), markFinal: () => notYet(), reopen: () => notYet(),
 
     resetDemo: () =>

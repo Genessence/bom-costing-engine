@@ -191,7 +191,7 @@ Other pure logic, each with tests in `src/domain/*.test.ts`:
 29. Quote email: To/CC chips validate each address; subject/body come from the template; the customer xlsx is attached; the send is logged on the timeline and in the Outbox.
 30. Role switcher changes persona in one click without signing out; each spec shows a What changed timeline.
 31. Brands → Voltas → 5 models → approved specs newest first → revisions compare and remarks, as Costing (quote chips) and as Rahul (no ₹ anywhere).
-32. Costing Specifications card on the workbench: Auto/Overridden/TBD chips, jump to source, cost per line; an override is flagged, mismatches show in the completeness panel, and the override is in the audit log for Costing only. Never on the customer sheet, email or export.
+32. Costing Specifications card on the workbench: generated from the spec only (no override since the 27 Nov review), TBD and wall-mismatch flags, read-only jump to the source cell, cost per line, and "Request change" per line (a remark pinned to the cell; the engineer and head are notified). Never on the customer sheet, email or export.
 33. Redaction: every endpoint above returns no prices, costs, PR rates, library prices, quote totals or internal rows to KAM, heads, R&D or Admin (tests in `src/api/mock/mockClient.test.ts`).
 
 ## 27 Nov review (Amber, Saurabh Gupta): changes in this phase

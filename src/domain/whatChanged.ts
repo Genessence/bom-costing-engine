@@ -25,6 +25,6 @@ export function whatChanged(r: Pick<Request, 'hist' | 'revisions' | 'specLog' | 
     if (e) { e.detail.push(line); e.title = 'Edited ' + e.detail.length + ' fields'; }
     else { const n: ChangeEvent = { t: l.t, who: l.who, kind: 'edit', title: 'Edited ' + label(l.k), detail: [line], key: l.k }; groups.set(g, n); ev.push(n); }
   });
-  r.remarks.forEach((m) => ev.push({ t: m.t, who: m.who, kind: 'remark', title: 'Remark' + (m.key ? ' on ' + label(m.key) : ''), detail: [m.text], key: m.key }));
+  r.remarks.forEach((m) => ev.push({ t: m.t, who: m.who, kind: 'remark', title: (m.change ? 'Change requested by Costing' : 'Remark') + (m.key ? ' on ' + label(m.key) : ''), detail: [m.text], key: m.key }));
   return ev.sort((a, b) => b.t.localeCompare(a.t));
 }

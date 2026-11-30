@@ -1,6 +1,6 @@
-/* Costing Specifications card at the top of the workbench (Costing only): the shorthand for rows 106–119 as chips,
-   overrides with an "Overridden" chip (audit-logged by the API), the wall-thickness / TBD flags, a jump to the
-   source rows, and the cost each line drives. Never on the customer sheet, email or export. */
+/* Costing Specifications card at the top of the workbench (Costing only): the shorthand for rows 106–119, generated
+   from the spec only, the wall-thickness / TBD flags, a read-only jump to the source rows, the cost each line drives,
+   and "Request change from R&D" (Costing can't edit a spec). Never on the customer sheet, email or export. */
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api';
@@ -30,24 +30,24 @@ export function CostingSpecsCard({ x, c }: { x: Request; c: Q }) {
   const toast = useToast();
   const [edit, setEdit] = useState<CsKey | null>(null);
   const [val, setVal] = useState('');
+  const asked = new Set(x.remarks.filter((m) => m.change).map((m) => m.key));
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useUiState('csOpen', () => true);
   const [onlyIssues, setOnlyIssues] = useUiState('csIssues', () => false);
   const rows = costingSpecRows(x.spec);
   const flags = rows.filter((r) => r.mismatch || r.placeholder);
   const edited = rows.filter((r) => r.overridden).length;
-  const locked = x.status === 'SENT';
   const shown = onlyIssues && flags.length ? flags : rows;
 
-  const focusEdit = (k: CsKey) => setTimeout(() => document.getElementById('cs-ov-' + k)?.focus(), 0);
-  const save = async (k: CsKey, v: string) => {
+  const focusEdit = (k: CsKey) => setTimeout(() => document.getElementById('cs-rq-' + k)?.focus(), 0);
+  const ask = async (r: CsRow, text: string) => {
     setBusy(true);
     try {
-      await api.saveInternal(x.id, { [k]: v });
+      await api.requestSpecChange(x.id, { key: r.source[0], text: r.label + ': ' + text });
       await refresh('requests', 'audit');
-      toast(v ? 'Override saved and logged' : 'Back to the generated value');
+      toast('Change requested. The engineer and the R&D head have been notified; it is pinned to ' + specLabel(r.source[0]) + '.');
       setEdit(null);
-      focusEdit(k);
+      focusEdit(r.k);
     } catch (e) { toast((e as Error).message, true); }
     setBusy(false);
   };
@@ -82,29 +82,29 @@ export function CostingSpecsCard({ x, c }: { x: Request; c: Q }) {
                   <span className="cs2-label">{r.label}</span>
                   <div className="cs2-main">
                     {edit === r.k ? (
-                      <form className="cs2-edit" onSubmit={(e) => { e.preventDefault(); void save(r.k, val.trim()); }}>
-                        <label className="sr-only" htmlFor={'cs-' + r.k}>{r.label}</label>
-                        <input id={'cs-' + r.k} className="inp sm" value={val} maxLength={200} autoFocus onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') cancel(r.k); }} />
-                        <button className="btn sm primary" disabled={busy}>{busyLabel(busy, 'Save', 'Saving')}</button>
+                      <form className="cs2-edit" onSubmit={(e) => { e.preventDefault(); if (val.trim()) void ask(r, val.trim()); }}>
+                        <span className="cs2-val">{r.value}</span>
+                        <label className="sr-only" htmlFor={'cs-' + r.k}>What should R&amp;D change in {specLabel(r.source[0])}?</label>
+                        <input id={'cs-' + r.k} className="inp sm" value={val} maxLength={300} autoFocus placeholder={'What should R&D change in ' + specLabel(r.source[0]) + '? (no prices)'} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') cancel(r.k); }} />
+                        <button className="btn sm primary" disabled={busy || !val.trim()}>{busyLabel(busy, 'Send to R&D', 'Sending')}</button>
                         <button type="button" className="btn sm ghost" onClick={() => cancel(r.k)}>Cancel</button>
                       </form>
                     ) : (
-                      <span className="cs2-val">{r.value}{r.overridden ? <span className="cs2-tag" title={'Generated: ' + r.auto}>Edited</span> : null}</span>
+                      <span className="cs2-val">{r.value}{r.overridden ? <span className="cs2-tag" title={'Generated from the spec: ' + r.auto}>From the sheet</span> : null}{asked.has(r.source[0]) ? <span className="cs2-tag">Change requested</span> : null}</span>
                     )}
-                    {r.overridden && edit !== r.k ? <span className="cs2-sub">Generated: {r.auto}</span> : null}
+                    {r.overridden && edit !== r.k ? <span className="cs2-sub">Spec rows give: {r.auto}</span> : null}
                     {issue ? <span className="cs2-issue" role="note">{issue}</span> : null}
                   </div>
                   <span className="cs2-drive num">{d != null ? fmt.inr(d) : ''}</span>
                   <span className="cs2-act">
-                    {!locked && edit !== r.k ? <button id={'cs-ov-' + r.k} className="icon-btn" onClick={() => { setEdit(r.k); setVal(r.value); }} aria-label={'Override ' + r.label} title="Override">✎</button> : null}
-                    {!locked && r.overridden && edit !== r.k ? <button className="icon-btn" onClick={() => void save(r.k, '')} disabled={busy} aria-label={'Use the generated ' + r.label} title="Use generated">↺</button> : null}
-                    <Link className="icon-btn" to={'/spec/' + x.id + '?cell=' + encodeURIComponent(r.source[0])} aria-label={'Jump to ' + specLabel(r.source[0])} title={'Built from ' + r.source.map(specLabel).join(', ')}>↗</Link>
+                    {edit !== r.k ? <button id={'cs-rq-' + r.k} className="btn sm ghost cs2-rq" onClick={() => { setEdit(r.k); setVal(''); }}>Request change<span className="sr-only"> from R&amp;D: {r.label}</span></button> : null}
+                    <Link className="icon-btn" to={'/spec/' + x.id + '?cell=' + encodeURIComponent(r.source[0])} aria-label={'Open ' + specLabel(r.source[0]) + ' in the spec (read-only)'} title={'Built from ' + r.source.map(specLabel).join(', ') + ' (read-only)'}>↗</Link>
                   </span>
                 </li>
               );
             })}
           </ul>
-          <p className="cs2-foot small muted">Generated from the spec rows (Amber rows 106–119). Amounts are the cost each line drives in this quote. Overrides are logged.</p>
+          <p className="cs2-foot small muted">Generated from the spec rows (Amber rows 106–119); Costing can't edit them or the spec. To change a line, use Request change: it is pinned to the cell and R&D is notified. Amounts are the cost each line drives in this quote.</p>
         </div>
       ) : null}
     </section>
