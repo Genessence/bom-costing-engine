@@ -500,3 +500,29 @@ describe('critical components and price adjustments', () => {
     await expect(api.saveCritical({ label: 'X', slots: ['svc'] })).rejects.toMatchObject({ status: 403 });
   });
 });
+
+describe('versions shared with the customer, customer-approved final', () => {
+  it('only one "Customer approved" version per model; marking another asks to replace it; it shows for every role', async () => {
+    const api = mk();
+    await api.login('rahul');
+    await expect(api.markFinal('VER-1002')).rejects.toMatchObject({ status: 403 });
+    await api.login('vivek');
+    const vs = (await api.versions()).filter((v) => v.model === 'M-DK18').sort((a, b) => a.v - b.v);
+    expect(vs.every((v) => v.shares?.length === 1)).toBe(true);
+    expect((await api.markFinal(vs[2].id)).final?.by).toBe('vivek');
+    await expect(api.markFinal(vs[1].id)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/v3 is already .*Replace it with v2/) });
+    await api.markFinal(vs[1].id, true);
+    const after = (await api.versions()).filter((v) => v.model === 'M-DK18');
+    expect(after.filter((v) => v.final).map((v) => v.v)).toEqual([2]);
+    // A version that was never shared can't be final.
+    const draft = await saveAtServerTotal(api, 'REQ-2611-017-M1');
+    await expect(api.markFinal(draft.id)).rejects.toMatchObject({ status: 409 });
+    // Every role sees the final on the request and in the activity log, without prices.
+    await api.login('rahul');
+    const r = (await api.requests()).find((x) => x.id === 'REQ-2611-014-M1')!;
+    expect(r.final).toMatchObject({ v: 2 });
+    const act = await api.activity({ model: 'M-DK18', kinds: ['final'] });
+    expect(act.map((e) => e.title)).toEqual(['v2 customer approved (final)']);
+    expect(JSON.stringify(act)).not.toMatch(/₹/);
+  });
+});

@@ -1133,7 +1133,27 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         return a;
       }, 200),
 
-    markFinal: () => notYet(), reopen: () => notYet(),
+    markFinal: (verId, replace) =>
+      call('POST', '/api/costing/versions/' + encodeURIComponent(String(verId).slice(0, 40)) + '/final', () => {
+        const u = allow('version:final', 'Only Costing marks the customer-approved version');
+        const v = DB.versions.find((x) => x.id === verId);
+        if (!v) throw new ApiError(404, 'Version ' + String(verId).slice(0, 40) + ' not found');
+        if (!v.shares?.length) throw new ApiError(409, 'Share v' + v.v + ' with the customer before marking it customer approved');
+        if (v.final) return v;
+        const cur = DB.versions.find((x) => x.model === v.model && x.final);
+        if (cur && !replace) throw new ApiError(409, 'v' + cur.v + ' is already the customer-approved version of ' + (modelFind(v.model)?.code ?? v.model) + '. Replace it with v' + v.v + '?');
+        if (cur) { delete cur.final; audit(u.id, 'Replaced customer-approved v' + cur.v + ' with v' + v.v, v.req); }
+        v.final = { by: u.id, t: nowStamp() };
+        const r = DB.requests.find((x) => x.id === v.req);
+        if (r) {
+          r.hist.push({ t: nowStamp(), who: u.id, a: 'Customer approved v' + v.v + ' (final)', n: cur ? 'Replaces v' + cur.v : '' });
+          notify([r.kam ?? '', r.lead ?? '', r.assignee ?? ''].filter((p) => p && own(PEOPLE, p)), { kind: 'quote', title: 'Customer approved: ' + modelCode(r) + ' v' + v.v, body: u.name + ' marked v' + v.v + ' as the customer-approved (final) version.', rm: r.id });
+        }
+        audit(u.id, 'Marked v' + v.v + ' customer approved (final)', v.req);
+        return v;
+      }, 220),
+
+    reopen: () => notYet(),
 
     resetDemo: () =>
       call('POST', '/api/admin/reset-demo', () => {

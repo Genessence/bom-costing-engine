@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api } from '../../api';
+import { api, ApiError } from '../../api';
 import { Donut } from '../../components/charts/Donut';
 import { Waterfall, type WaterfallStep } from '../../components/charts/Waterfall';
 import { Drawer } from '../../components/Drawer';
@@ -9,7 +9,7 @@ import { COIL_NOTE, quote, specLabel } from '../../domain/engine';
 import { fmt, fmtIdx } from '../../domain/format';
 import { COSTABLE_STATUSES } from '../../domain/permissions';
 import { refModelById, COLORS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, MAT_NAME, matColor, ODU_CHASSIS, OVERHEADS, QUARTER_BASIS, STATUS, ZONE_NAME } from '../../domain/seed';
-import type { CostLine, FeatureKey, MatCode, PriceMode, QuoteInput, Request, WeightCode } from '../../domain/types';
+import type { CostLine, FeatureKey, MatCode, PriceMode, QuoteInput, Request, Version, WeightCode } from '../../domain/types';
 import { useSession } from '../../state/session';
 import { useToast } from '../../state/toasts';
 import { useUiState } from '../../state/uiMemory';
@@ -349,9 +349,7 @@ function Bench({ x }: { x: Request }) {
           </div></div>
 
           <div className="panel"><div className="panel-h"><h3>Previous versions</h3><Link to="/history" className="small">Quote history</Link></div><div className="panel-b">
-            {vers.length ? <ul className="tl">{vers.slice().reverse().map((v) => (
-              <li key={v.id}><span className="b"></span><div><b>v{v.v}</b>, {v.quarter} <span className="num" style={{ float: 'right' }}>{fmt.inr(v.total)}</span></div><div className="w">{v.on}, {person(v.by).name}, {v.source}{v.status === 'DRAFT' ? ', draft' : ''}</div></li>
-            ))}</ul> : <div className="empty">First costing for this model.</div>}
+            {vers.length ? <VersionList vers={vers} onChanged={() => void refresh('versions', 'requests', 'audit')} /> : <div className="empty">First costing for this model.</div>}
           </div></div>
         </div>
       </div>
@@ -451,5 +449,35 @@ function SaveDrawer(p: { onClose(): void; onSave(note: string): void; saving: bo
       </tbody></table>
       <div className="field"><label htmlFor="verNote">Note for this version</label><textarea className="inp" id="verNote" rows={3} value={note} onChange={(e) => setNote(e.target.value)} /></div>
     </Drawer>
+  );
+}
+
+/** Versions of this model: shared-with-customer badges (date, Outbox link) and "Customer approved (final)", one per model. */
+function VersionList({ vers, onChanged }: { vers: Version[]; onChanged(): void }) {
+  const toast = useToast();
+  const [ask, setAsk] = useState<{ v: Version; msg: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const mark = async (v: Version, replace = false) => {
+    setBusy(true);
+    try { await api.markFinal(v.id, replace); setAsk(null); onChanged(); toast('v' + v.v + ' marked customer approved (final). The KAM and R&D have been notified.'); }
+    catch (e) { const err = e as ApiError; if (err.status === 409 && /Replace it/.test(err.message)) setAsk({ v, msg: err.message }); else toast(err.message, true); }
+    setBusy(false);
+  };
+  return (
+    <>
+      {ask ? <div className="note warn-note" role="alert" style={{ marginBottom: 10 }}>{ask.msg}
+        <div className="row-x" style={{ marginTop: 8 }}><button className="btn sm primary" disabled={busy} onClick={() => void mark(ask.v, true)}>Replace with v{ask.v.v}</button><button className="btn sm ghost" onClick={() => setAsk(null)}>Keep the current one</button></div></div> : null}
+      <ul className="tl">{vers.slice().reverse().map((v) => (
+        <li key={v.id}><span className="b"></span>
+          <div><b>v{v.v}</b>, {v.quarter}{v.period ? ' · for ' + v.period : ''} <span className="num" style={{ float: 'right' }}>{fmt.inr(v.total)}</span></div>
+          <div className="w">{v.on}, {person(v.by).name}, {v.source}{v.status === 'DRAFT' ? ', draft' : ''}{v.adj?.length ? ', ' + v.adj.length + ' adjustment' + (v.adj.length > 1 ? 's' : '') : ''}</div>
+          <div className="row-x" style={{ flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+            {(v.shares ?? []).map((sh) => <span key={sh.t} className="chip share">Shared with customer {sh.t.slice(0, 10)}{sh.mailId ? <> · <Link to={'/outbox?mail=' + sh.mailId}>Outbox</Link></> : null}</span>)}
+            {v.final ? <span className="chip final">Customer approved (final), {v.final.t.slice(0, 10)}</span>
+              : v.shares?.length ? <button className="btn sm ghost" disabled={busy} onClick={() => void mark(v)}>Mark customer approved<span className="sr-only"> v{v.v}</span></button> : null}
+          </div>
+        </li>
+      ))}</ul>
+    </>
   );
 }

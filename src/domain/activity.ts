@@ -27,6 +27,9 @@ export function buildActivity(a: ActivityInput): ActivityEntry[] {
   const push = (e: Omit<ActivityEntry, 'id'>) => out.push({ id: 'ACT-' + ++n, ...e });
   const brandOf = (r: Request) => a.model(r.model)?.brand ?? '';
   const codeOf = (id: string) => a.model(id)?.code ?? id;
+  // Shares and the final belong to the model's versions, which several requests of the model all carry: list each once.
+  const once = new Set<string>();
+  const first = (k: string) => (once.has(k) ? false : (once.add(k), true));
 
   a.groups.forEach((g) => g.hist.forEach((h) => {
     const kind: ActivityKind | null = /^Logged/.test(h.a) ? 'request' : /^Allocated/.test(h.a) ? 'allocate' : /^Added/.test(h.a) ? 'models' : null;
@@ -45,8 +48,8 @@ export function buildActivity(a: ActivityInput): ActivityEntry[] {
     r.remarks.forEach((m) => push({ ...base, t: m.t, who: m.who, kind: 'remark', title: m.change ? 'Change requested from R&D' : 'Remark', detail: m.text.slice(0, 200), link: '/spec/' + r.id + (m.key ? '?cell=' + encodeURIComponent(m.key) : '') }));
     // Shares and the final as every role sees them (no prices), when versions aren't passed.
     if (!a.costs) {
-      (r.shared ?? []).forEach((s) => push({ ...base, t: s.t, who: '', kind: 'share', title: 'v' + s.v + ' shared with the customer', link: s.mailId ? '/outbox?mail=' + s.mailId : '/requests/' + r.id, mailId: s.mailId }));
-      if (r.final) push({ ...base, t: r.final.t, who: r.final.by, kind: 'final', title: 'v' + r.final.v + ' customer approved (final)', link: '/requests/' + r.final.req });
+      (r.shared ?? []).filter((s) => first('s|' + r.model + '|' + s.v + '|' + s.t)).forEach((s) => push({ ...base, t: s.t, who: '', kind: 'share', title: 'v' + s.v + ' shared with the customer', link: s.mailId ? '/outbox?mail=' + s.mailId : '/requests/' + r.id, mailId: s.mailId }));
+      if (r.final && first('f|' + r.model)) push({ ...base, t: r.final.t, who: r.final.by, kind: 'final', title: 'v' + r.final.v + ' customer approved (final)', link: '/requests/' + r.final.req });
     }
   });
 
