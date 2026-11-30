@@ -95,7 +95,8 @@ const MAX_FILE = 1_500_000; // bytes; the mock keeps files in localStorage
 const SPEC_TYPES: Record<string, string> = { pdf: 'application/pdf', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xls: 'application/vnd.ms-excel' };
 export const MAIL_TYPES: Record<string, string> = { ...SPEC_TYPES, png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', eml: 'message/rfc822', msg: 'application/vnd.ms-outlook', txt: 'text/plain' };
 function decodeHead(b64: string, n: number): number[] {
-  try { const bin = atob(b64.slice(0, Math.ceil((n * 4) / 3) + 4)); return [...bin.slice(0, n)].map((c) => c.charCodeAt(0)); } catch { return []; }
+  // Base64 decodes in whole 4-character groups: a slice on a group boundary of valid base64 is valid.
+  try { const bin = atob(b64.slice(0, (Math.ceil(n / 3) + 1) * 4)); return [...bin.slice(0, n)].map((c) => c.charCodeAt(0)); } catch { return []; }
 }
 const MAGIC: Record<string, (h: number[]) => boolean> = {
   pdf: (h) => String.fromCharCode(...h.slice(0, 5)) === '%PDF-',

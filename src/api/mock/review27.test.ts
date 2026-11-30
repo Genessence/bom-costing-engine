@@ -619,3 +619,71 @@ describe('redaction covers every new endpoint', () => {
     }
   });
 });
+
+describe('final click-through (27 Nov review, steps 1–8)', () => {
+  it('runs end to end', async () => {
+    const api = mk();
+    // 1. The KAM logs a request with an attachment and a head.
+    await api.login('rahul');
+    const g = await api.createRequest({ brand: 'Voltas', summary: 'FY27 18K 5-star range', head: 'navdeep', due: '2026-12-15', priority: 'High', attachment: { name: 'Voltas FY27.pdf', type: 'application/pdf', dataUrl: 'data:application/pdf;base64,' + btoa('%PDF-1.4 x') } });
+    // 2. The head allocates it to an engineer.
+    await api.login('navdeep');
+    expect((await api.allocateRequest(g.id, 'ritika')).status).toBe('AWAITING');
+    // 3. Criteria → similar models → select 2 → prefill one → one brand-new model with no reference → submit.
+    await api.login('ritika');
+    const crit = { capacity: valueId('capacity', '18K'), star: valueId('star', '5') };
+    const hits = await api.similarModels(crit);
+    const [m1, m2, m3] = await api.addModels(g.id, [{ criteria: crit, ref: hits[0].id }, { criteria: crit, ref: hits[1].id }, { criteria: crit }]);
+    const ref = await api.referenceSpec(hits[0].id);
+    const cur = (await api.requests()).find((x) => x.id === m1.id)!;
+    const plan = prefillSpec(cur.spec, ref);
+    const p1 = await api.saveSpec(m1.id, { fields: plan.fields, prefill: { from: hits[0].id, keys: plan.filled } });
+    expect(Object.keys(p1.prefill ?? {}).length).toBe(plan.filled.length);
+    await api.saveSpec(m1.id, { parts: [{ id: 'NP-1', pc: 'WIFI-NEW-01', desc: 'Wi-Fi module', make: 'Espressif', qty: 1 }] });
+    await fillLike(api, m2.id, hits[1].id);
+    await fillLike(api, m3.id, 'M-DK18');
+    for (const m of [m1, m2, m3]) expect((await api.submitSpec(m.id)).status).toBe('SUBMITTED');
+    // 4. The head approves.
+    await api.login('navdeep');
+    for (const m of [m1, m2, m3]) expect((await api.decide(m.id, true, '')).status).toBe('APPROVED');
+    // 5. Costing.
+    await api.login('vivek');
+    expect((await api.outbox()).filter((x) => x.kind === 'spec-change' && [m1.id, m2.id, m3.id].includes(x.rm ?? '')).length).toBe(3);
+    await expect(api.saveSpec(m1.id, { fields: { noise: '30' } })).rejects.toMatchObject({ status: 403 });
+    await expect(api.saveInternal(m1.id, { iEva: 'x' })).rejects.toMatchObject({ status: 403 });
+    await api.requestSpecChange(m1.id, { key: 'cdWall', text: 'Please confirm the condenser wall' });
+    await api.startCosting(m1.id, 'AICM');
+    expect((await api.saveCostEntries(m1.id, { partPrice: { 'NP-1': 640 } })).parts[0]).toMatchObject({ price: 640, priceBy: 'vivek' });
+    const adj = await api.saveAdjustment({ component: 'CC-CP', dir: 'up', unit: 'pct', amount: 4, from: '2027-01', to: '2027-03', reason: 'GMCC increase' });
+    expect((await api.adjustments()).impacts.find((i) => i.id === adj.id)!.models).toBeGreaterThan(5);
+    const v1 = await saveAtServerTotal(api, m1.id, { period: 'Q1 2027' });
+    expect(v1.adj?.[0].id).toBe(adj.id);
+    await api.sendMail(v1.id, { to: ['buyer@voltas.example'], cc: [] });
+    // 6. Costing reopens it with a target cost.
+    expect((await api.reopen(m1.id, { reason: 'cost', notes: 'Customer asks for a cheaper option', targetCost: 29900 })).status).toBe('REOPENED');
+    // 7. R&D revises, the head approves, Costing saves the new version and marks it final.
+    await api.login('ritika');
+    await api.saveSpec(m1.id, { fields: { noise: '39' } });
+    await api.submitSpec(m1.id);
+    await api.login('navdeep');
+    await api.decide(m1.id, true, '');
+    await api.login('vivek');
+    await api.startCosting(m1.id, 'AICM');
+    const v2 = await saveAtServerTotal(api, m1.id, { period: 'Q1 2027' });
+    await api.sendMail(v2.id, { to: ['buyer@voltas.example'], cc: [] });
+    expect((await api.markFinal(v2.id)).final).toBeTruthy();
+    expect((await api.versions()).find((v) => v.id === v1.id)!.total).toBe(v1.total); // frozen
+    // 8. Activity and Brands as Costing and as the KAM.
+    expect((await api.activity({ brand: 'Voltas', kinds: ['models'] })).some((e) => e.group === g.id)).toBe(true);
+    const asCosting = await api.activity({ model: m1.model });
+    ['revision', 'approval', 'costing', 'share', 'reopen', 'final', 'remark'].forEach((k) => expect(asCosting.some((e) => e.kind === k), k).toBe(true));
+    expect(JSON.stringify(asCosting)).toMatch(/29,900/);
+    await api.login('rahul');
+    const asKam = await api.activity({ model: m1.model });
+    expect(asKam.some((e) => e.kind === 'final') && asKam.some((e) => e.kind === 'share') && asKam.some((e) => e.kind === 'reopen')).toBe(true);
+    expect(JSON.stringify(asKam)).not.toMatch(/₹|29,?900/);
+    const specs = await api.brandSpecs(m1.model);
+    expect(specs[0].request.final?.v).toBe(2);
+    expect(specs[0].quote).toBeUndefined();
+  });
+});
