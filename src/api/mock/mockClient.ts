@@ -7,8 +7,9 @@ import { can, canEditSpec, canRecheck, canRemark, COSTABLE_STATUSES, isHeadOf, s
 import { APPROVED_PARTS, BASE_MODELS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, COSTING_TEAM, emailOf, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, rmId, SAP_LPP, TEAMS, TODAY, UPLOAD_SHEET } from '../../domain/seed';
 import { CRITERION_KEYS, criterionLabel, findValue, usage, valueId } from '../../domain/criteria';
 import { customModel, defaultCode, defaultName, newModelSpec } from '../../domain/newModel';
+import { scoreModels } from '../../domain/similar';
 import { isIsoDate } from '../../domain/timeline';
-import type { ApprovedSpec, BrandSummary, ChangePoint, Criteria, PartSlot, CustomerRequest, FeatureKey, FileMeta, LppMap, Milestone, Model, NewPart, Notification, OutboxMail, Person, PicSlot, Priority, Request, Scenario, Version } from '../../domain/types';
+import type { ApprovedSpec, BrandSummary, ChangePoint, Criteria, PartSlot, CustomerRequest, FeatureKey, FileMeta, LppMap, Milestone, Model, NewPart, Notification, OutboxMail, Person, PicSlot, Priority, Request, Scenario, SimilarHit, Version } from '../../domain/types';
 import { ApiError, type ApiClient, type SpecPatch, type UploadFile } from '../client';
 import { tracked } from '../inspector';
 import { getItem, matchPart, searchItems } from '../../domain/itemMaster';
@@ -966,7 +967,26 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         return modelFind(modelId)!;
       }, 200),
 
-    similarModels: () => notYet(), referenceSpec: () => notYet(), requestSpecChange: () => notYet(), activity: () => notYet(),
+    similarModels: (criteria, o) =>
+      call('POST', '/api/models/similar', () => {
+        const u = me();
+        if (u.role === 'admin') throw new ApiError(403, 'Admins do not search models');
+        // Search accepts any value in the lists (also inactive ones, which older models may carry).
+        const c = cleanCriteria(criteria, Object.fromEntries(Object.entries(criteria ?? {}).filter(([, v]) => typeof v === 'string')) as Criteria);
+        const limit = Math.min(12, Math.max(1, Number(o?.limit) || 6));
+        const last = (id: string) => DB.versions.filter((v) => v.model === id).sort((a, b) => a.on.localeCompare(b.on) || a.v - b.v).pop();
+        const pool = allModels().filter((m) => m.id !== o?.exclude && (o?.costedOnly ? !!last(m.id) : !m.custom))
+          .map((m) => ({ ...m, lastCosted: last(m.id)?.on ?? null }));
+        return scoreModels(c, pool, limit).map(({ m, ticks, score, of }): SimilarHit => {
+          const v = last(m.id);
+          return {
+            id: m.id, code: m.code, name: m.name, brand: m.brand, ticks, score, of, hasBom: !m.custom, lastCosted: m.lastCosted,
+            ...(seesCosts(u.role) && v ? { lastQuote: { v: v.v, total: v.total, on: v.on } } : {}),
+          };
+        });
+      }, 220),
+
+    referenceSpec: () => notYet(), requestSpecChange: () => notYet(), activity: () => notYet(),
     adjustments: () => notYet(), saveAdjustment: () => notYet(), cancelAdjustment: () => notYet(), markFinal: () => notYet(), reopen: () => notYet(),
 
     resetDemo: () =>

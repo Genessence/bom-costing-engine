@@ -6,6 +6,7 @@ import { createMockClient } from './mockClient';
 import { freshDB } from './db';
 import { CRITERION_KEYS, labelOf, optionsFor, valueId } from '../../domain/criteria';
 import { MODELS } from '../../domain/seed';
+import { scoreModels } from '../../domain/similar';
 
 const mk = () => createMockClient({ db: freshDB(), persist: false, latency: () => 0 });
 
@@ -72,5 +73,48 @@ describe('criteria master data', () => {
     } }]);
     expect(r.spec).toMatchObject({ ton: '1.5T', star: '5S', cat: 'SAC', iduCh: 'i2', oduCh: 'A24', cpModel: 'KSN108D49UFZ31', cpPc: 'CMP-GMCC-108B', ifmPc: 'IFM-WEL-57CU', ofmPc: 'OFM-WEL-120', baseModel: '' });
     expect((await api.models()).models.find((m) => m.id === r.model)).toMatchObject({ code: 'DA-NEW-18K-5S', k: '18K', star: 5, custom: true });
+  });
+});
+
+describe('find similar existing model', () => {
+  it('scores every model with a BOM and returns the expected top matches for two seeded criteria sets', async () => {
+    const api = mk();
+    await api.login('ritika');
+    expect(await api.similarModels({})).toEqual([]); // criteria are optional; nothing to score without one
+    // Set 1: 18K, 5-star. Full matches first, the most recently costed leading; then the best partial match.
+    const a = await api.similarModels({ capacity: valueId('capacity', '18K'), star: valueId('star', '5') });
+    expect(a.map((h) => h.id + ' ' + h.score + '/' + h.of)).toEqual(['M-DK18 2/2', 'M-CBU18K5S 2/2', 'M-CBU18K5S-HC 2/2', 'M-VL18-HC 2/2', 'M-VL18-5S 2/2', 'M-HT18 1/2']);
+    expect(a[0]).toMatchObject({ code: 'DK-FTKM18-5S', brand: 'Daikin', hasBom: true, lastCosted: '2026-10-16', ticks: { capacity: true, star: true } });
+    expect(a[5].ticks).toEqual({ capacity: true, star: false });
+    // Set 2: 12K on i2 + A20 with the KSN89D21 compressor.
+    const b = await api.similarModels({ capacity: valueId('capacity', '12K'), iduCh: valueId('iduCh', 'i2'), oduCh: valueId('oduCh', 'A20'), compressor: valueId('compressor', 'KSN89D21UEZ31') });
+    expect(b.map((h) => h.id + ' ' + h.score + '/' + h.of)).toEqual(['M-GD12 3/4', 'M-CBU12K3S-A 3/4', 'M-VL12 3/4', 'M-WP12 2/4', 'M-CBU12K3S-B 2/4', 'M-DK18 1/4']);
+    expect(b[0].ticks).toEqual({ capacity: true, iduCh: false, oduCh: true, compressor: true });
+    // No prices for R&D (nor the KAM); Costing sees the last quote.
+    expect(JSON.stringify(a)).not.toMatch(/lastQuote|total/);
+    await api.login('rahul');
+    expect(JSON.stringify(await api.similarModels({ capacity: valueId('capacity', '18K') }))).not.toMatch(/lastQuote|total/);
+    await api.login('vivek');
+    const c = await api.similarModels({ capacity: valueId('capacity', '18K'), star: valueId('star', '5') });
+    expect(c[0].lastQuote).toMatchObject({ v: 3, on: '2026-10-16' });
+    expect(c[0].lastQuote!.total).toBeGreaterThan(20000);
+    await expect(api.similarModels({ capacity: 'capacity:99K' })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('pure scoring: ties broken by last costed date then code; zero-score models left out', () => {
+    const list = [
+      { id: 'a', code: 'A', criteria: { star: 'star:5' } },
+      { id: 'b', code: 'B', criteria: { star: 'star:5' }, lastCosted: '2026-01-01' },
+      { id: 'c', code: 'C', criteria: { star: 'star:3' } },
+    ];
+    expect(scoreModels({ star: 'star:5' }, list).map((x) => x.m.id)).toEqual(['b', 'a']);
+  });
+
+  it('each ticked match becomes a new model with that match as its reference', async () => {
+    const api = mk();
+    await api.login('ritika');
+    const made = await api.addModels('REQ-2611-026', [{ criteria: {}, ref: 'M-DK18' }, { criteria: {}, ref: 'M-CBU18K5S' }]);
+    expect(made.map((r) => r.spec.baseModel)).toEqual(['M-DK18', 'M-CBU18K5S']);
+    expect(new Set(made.map((r) => r.model)).size).toBe(2);
   });
 });

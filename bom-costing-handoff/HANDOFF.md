@@ -211,6 +211,11 @@ Same architecture: pure logic in `src/domain`, all data through `ApiClient`, rol
 - Criteria are entered only as dropdowns of active values (`components/CriteriaFields.tsx`): adding a model, the similar-model finder and the Model master (`PUT /api/models/:id/criteria`). Each dropdown ends with "Not in the list? Ask Costing/Admin to add it in Master data". The API rejects any value that is not an active list value (an inactive value already on the record is kept).
 - Every seeded model is tagged with all nine criteria (`criteriaOfModel`). Criteria on an added model fill its spec: tonnage, star, category, chassis, compressor and motor part codes.
 
+### 3. Find similar existing model
+- In "Add models", the engineer picks any of the nine criteria (all optional) and `POST /api/models/similar` scores every seeded model with a BOM (`domain/similar.ts`): matches per picked criterion, best first, ties by last costed date then code; top 6.
+- Each row shows code, brand and name, a ✓/✕ per picked criterion, the score (e.g. 6/7), "BOM exists" and the last costed date. The last quote (version and total) is sent to Costing only; the KAM and R&D never receive it.
+- The engineer ticks several matches: each becomes a new model with that match as its reference (and the picked criteria). "Add a new model with these criteria" adds one with no reference.
+
 ## Amber template
 
 Source: `docs/amber/Sample_spec_sheet.xlsx` (not in git: it is Amber's customer file and the repo is public; get it from the team and drop it at that path, and the import tests run automatically, otherwise they are skipped). Amber's "SAC INV Specs" and "Schedule" tabs). Labels are in column B (group) and D (sub-label), values in E. `src/domain/amberXlsx.ts` maps rows ⇄ spec keys; `src/lib/xlsxIo.ts` reads and writes files with SheetJS (loaded on demand).

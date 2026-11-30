@@ -1,13 +1,15 @@
 /* The R&D engineer adds the models to an allocated customer request. Each model gets its own request-model
    (spec sheet, revisions, notifications and costing). A reference model is optional. */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, type NewModelInput } from '../../api';
 import { Drawer } from '../../components/Drawer';
 import { busyLabel } from '../../components/ui';
 import { CriteriaFields } from '../../components/CriteriaFields';
+import { SimilarTable } from '../../components/SimilarTable';
+import { pickedKeys } from '../../domain/similar';
 import { useSession } from '../../state/session';
 import { MODELS } from '../../domain/seed';
-import type { CustomerRequest, Request } from '../../domain/types';
+import type { Criteria, CustomerRequest, Request, SimilarHit } from '../../domain/types';
 import { useToast } from '../../state/toasts';
 
 interface Draft extends NewModelInput { key: string }
@@ -20,9 +22,29 @@ export function AddModelsDrawer({ g, onClose, onAdded }: { g: CustomerRequest; o
   const toast = useToast();
   const { data } = useSession();
   const lists = data.mdm?.lists ?? [];
-  const [rows, setRows] = useState<Draft[]>([blank()]);
+  const [rows, setRows] = useState<Draft[]>([]);
   const [busy, setBusy] = useState(false);
   const set = (key: string, p: Partial<Draft>) => setRows((l) => l.map((r) => (r.key === key ? { ...r, ...p } : r)));
+  // Finder: the new spec's criteria → the closest existing models with a BOM.
+  const [find, setFind] = useState<Criteria>({});
+  const [hits, setHits] = useState<SimilarHit[]>([]);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [finding, setFinding] = useState(false);
+  const keys = pickedKeys(find);
+  useEffect(() => {
+    if (!keys.length) { setHits([]); return; }
+    let live = true;
+    setFinding(true);
+    api.similarModels(find).then((h) => { if (live) { setHits(h); setPicked((p) => new Set([...p].filter((id) => h.some((x) => x.id === id)))); } }, (e) => toast((e as Error).message, true)).finally(() => { if (live) setFinding(false); });
+    return () => { live = false; };
+  }, [JSON.stringify(find)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toggle = (id: string) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const addPicked = () => {
+    setRows((l) => [...l, ...[...picked].map((id) => ({ ...blank(), criteria: { ...find }, ref: id }))]);
+    toast(picked.size + ' model' + (picked.size > 1 ? 's' : '') + ' added below, each with its match as the reference. Name them, then add.');
+    setPicked(new Set());
+  };
+  const addNew = () => setRows((l) => [...l, { ...blank(), criteria: { ...find } }]);
 
   const save = async () => {
     setBusy(true);
@@ -38,7 +60,23 @@ export function AddModelsDrawer({ g, onClose, onAdded }: { g: CustomerRequest; o
       footer={<div className="row-x"><span className="small muted">{rows.length} model{rows.length > 1 ? 's' : ''} for {g.brand}</span><span className="spacer"></span>
         <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
         <button className="btn primary" onClick={() => void save()} disabled={busy || !rows.length}>{busyLabel(busy, 'Add ' + rows.length + ' model' + (rows.length > 1 ? 's' : ''), 'Adding')}</button></div>}>
-      <p className="small sub" style={{ marginTop: 0 }}>Add each model the customer asked for. A reference model is optional: with one, change points are worked out against it; without one, costing starts from the chassis BOM.</p>
+      <p className="small sub" style={{ marginTop: 0 }}>Add each model the customer asked for. A reference model is optional: with one, change points are worked out against it and its spec can be copied in; without one, costing starts from the chassis BOM.</p>
+      <section className="finder" aria-labelledby="finder-h">
+        <h4 id="finder-h">Find similar existing model</h4>
+        <p className="small sub" style={{ marginTop: 0 }}>Pick the new spec's criteria. All are optional; more criteria give better matches. Every model with a BOM is scored and the top 6 shown.</p>
+        <CriteriaFields lists={lists} value={find} onChange={setFind} idPrefix="find" compact />
+        <div aria-live="polite" style={{ marginTop: 10 }}>
+          {!keys.length ? <p className="small muted" style={{ margin: 0 }}>Pick at least one criterion to see matches.</p>
+            : finding && !hits.length ? <p className="small muted" style={{ margin: 0 }}>Scoring models…</p>
+              : hits.length ? <SimilarTable hits={hits} keys={keys} selected={picked} onToggle={toggle} caption="Similar existing models" />
+                : <p className="small muted" style={{ margin: 0 }}>No existing model matches any of these criteria. Add it as a new model.</p>}
+        </div>
+        <div className="row-x" style={{ marginTop: 10, flexWrap: 'wrap', gap: 8 }}>
+          <button type="button" className="btn primary sm" disabled={!picked.size} onClick={addPicked}>Add {picked.size || ''} selected as model{picked.size === 1 ? '' : 's'}</button>
+          <button type="button" className="btn sm" onClick={addNew}>Add a new model with these criteria (no reference)</button>
+        </div>
+      </section>
+      {!rows.length ? <p className="small muted">No models yet. Select matches above, or add a new model.</p> : null}
       {rows.map((r, i) => (
         <fieldset key={r.key} className="am-row">
           <legend>Model {i + 1}{r.ref ? '' : ' · no reference'}</legend>
@@ -55,10 +93,10 @@ export function AddModelsDrawer({ g, onClose, onAdded }: { g: CustomerRequest; o
               <option value="">No reference (new model)</option>
               {REFS.map((m) => <option key={m.id} value={m.id}>{m.code}: {m.brand}, {m.k} {m.star}★, {m.idu} + {m.odu}</option>)}
             </select></div>
-          {rows.length > 1 ? <button type="button" className="btn sm ghost" onClick={() => setRows((l) => l.filter((x) => x.key !== r.key))}>Remove model {i + 1}</button> : null}
+          <button type="button" className="btn sm ghost" onClick={() => setRows((l) => l.filter((x) => x.key !== r.key))}>Remove model {i + 1}</button>
         </fieldset>
       ))}
-      <button type="button" className="btn sm" onClick={() => setRows((l) => [...l, blank()])}>+ Another model</button>
+      <button type="button" className="btn sm" onClick={() => setRows((l) => [...l, blank()])}>+ Another model (no criteria)</button>
     </Drawer>
   );
 }
