@@ -57,7 +57,7 @@ export function AddModelsDrawer({ g, onClose, onAdded }: { g: CustomerRequest; o
   };
 
   return (
-    <Drawer title={'Add models to ' + g.id} onClose={() => { if (!busy) close(); }}
+    <Drawer wide title={'Add models to ' + g.id} onClose={() => { if (!busy) close(); }}
       footer={<div className="row-x"><span className="small muted">{rows.length} model{rows.length > 1 ? 's' : ''} for {g.brand}</span><span className="spacer"></span>
         <button className="btn" onClick={close} disabled={busy}>Cancel</button>
         <button className="btn primary" onClick={() => void save()} disabled={busy || !rows.length}>{busyLabel(busy, 'Add ' + rows.length + ' model' + (rows.length > 1 ? 's' : ''), 'Adding')}</button></div>}>

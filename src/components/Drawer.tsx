@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 /* Right-hand drawer over a scrim. Esc or a scrim click closes it; focus moves in and comes back. */
-export function Drawer({ title, onClose, children, footer }: { title: string; onClose(): void; children: ReactNode; footer?: ReactNode }) {
+export function Drawer({ title, onClose, children, footer, wide }: { title: string; onClose(): void; children: ReactNode; footer?: ReactNode; /** For tables (e.g. similar models): up to 1120 px. */ wide?: boolean }) {
   const ref = useRef<HTMLElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -25,7 +25,7 @@ export function Drawer({ title, onClose, children, footer }: { title: string; on
   }, []);
   return createPortal(
     <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <aside className="drawer" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={ref}>
+      <aside className={'drawer' + (wide ? ' wide' : '')} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={ref}>
         <div className="drawer-h"><h3>{title}</h3><button className="btn sm ghost" onClick={onClose}>Close</button></div>
         <div className="drawer-b">{children}</div>
         {footer ? <div className="drawer-b" style={{ borderTop: '1px solid var(--line)' }}>{footer}</div> : null}
