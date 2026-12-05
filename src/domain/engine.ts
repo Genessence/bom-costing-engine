@@ -164,6 +164,22 @@ export const INTERNAL_KEYS = ALL_ROWS.filter((r) => r.sec.internal).map((r) => r
 export function customerRows(spec: Spec): SpecRowDef[] {
   return ALL_ROWS.filter((r) => !r.sec.internal && !r.sec.customerHidden && r.sec.kind === 'fields' && rowVisible(r, spec));
 }
+/** The customer rows Costing chose to send: every customer row except the ones left out (unknown keys are ignored). */
+export function sentRows(spec: Spec, omit: readonly string[] = []): SpecRowDef[] {
+  const out = new Set(omit);
+  return customerRows(spec).filter((r) => !out.has(r.k));
+}
+/** Check a "leave these fields out" list against the customer rows of a spec: known keys only, at least one row sent. */
+export function cleanOmit(spec: Spec, omit: unknown): string[] | string {
+  if (omit == null) return [];
+  if (!Array.isArray(omit) || omit.length > 400 || omit.some((k) => typeof k !== 'string')) return 'Send the fields to leave out as a list of field keys';
+  const keys = new Set(customerRows(spec).map((r) => r.k));
+  const bad = omit.find((k) => !keys.has(k));
+  if (bad) return String(bad).slice(0, 40) + ' is not a field of the customer sheet';
+  const uniq = [...new Set(omit as string[])];
+  if (uniq.length >= keys.size) return 'Tick at least one field to send to the customer';
+  return uniq;
+}
 /** Every row of the internal view (customer rows + internal section + base model). */
 export function internalRows(spec: Spec): SpecRowDef[] {
   return ALL_ROWS.filter((r) => rowVisible(r, spec));

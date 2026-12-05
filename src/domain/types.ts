@@ -342,7 +342,8 @@ export interface Version extends SeedVersion {
   period?: string;
   adj?: AdjustRule[];
   /** Every time this version was emailed to the customer (Outbox mail id). */
-  shares?: { t: string; mailId?: string; to: string }[];
+  /** Each time it went to the customer; `omit` = customer-sheet fields Costing chose not to send that time. */
+  shares?: { t: string; mailId?: string; to: string; omit?: string[] }[];
   /** Marked "Customer approved (final)" by Costing. One per model. */
   final?: { by: string; t: string };
 }

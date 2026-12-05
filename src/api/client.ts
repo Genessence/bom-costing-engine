@@ -177,7 +177,8 @@ export interface ApiClient {
   /** POST /api/simulations */
   saveScenario(sc: NewScenarioInput): Promise<Scenario>;
   /** POST /api/mail/send — To and CC lists (validated); subject and body come from the quotation template; logged to the Outbox */
-  sendMail(versionId: string, input: { to: string[]; cc: string[] }): Promise<Version>;
+  /** `omit`: customer-sheet field keys Costing unticked (left out of the attachment); at least one field is sent. */
+  sendMail(versionId: string, input: { to: string[]; cc: string[]; omit?: string[] }): Promise<Version>;
   /** POST /api/requests/:rmId/remarks — notifies everyone on the request; Costing's money remarks stay Costing-only */
   addRemark(id: string, input: { text: string; key?: string; priv?: boolean }): Promise<Request>;
   /** GET /api/notifications — the signed-in user's bell */

@@ -712,3 +712,14 @@ body:has(.scrim) .api-pill{right:auto;left:18px}
 @media (max-width:640px){.xl-searchbox{min-width:0;flex:1 1 100%}.xl-box{height:60vh}}
 
 .plain-fs{border:0;margin:0;padding:0;min-width:0}.plain-fs legend{padding:0;display:flex;gap:8px;align-items:center}
+
+/* customer sheet: choose the fields to send */
+.fp-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:4px 0 10px}
+.fp-sec{border:0;margin:0 0 8px;padding:0;min-width:0}
+.fp-sec-h{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;background:var(--paper-2);border-radius:6px;margin-bottom:2px}
+.fp-sec-h label{display:flex;align-items:center;gap:8px;cursor:pointer}
+.fp-row{align-items:center}
+.fp-row label{cursor:pointer}
+.fp-row input,.fp-sec-h input{accent-color:var(--pine-3);width:16px;height:16px}
+.fp-row.off label,.fp-row.off b{color:var(--ink-3);text-decoration:line-through;text-decoration-color:#B9C2BD}
+.fp-chip{margin-left:8px;font-size:11px}

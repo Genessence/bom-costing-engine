@@ -3,7 +3,7 @@
    Like a real server it never trusts the client: role, status and input are checked on every call, and
    internal costing rows, change-point costs and part prices are only sent to Costing. */
 import { PREFILL_KEYS } from '../../domain/prefill';
-import { INTERNAL_KEYS, ALL_ROWS, computedValue, specFor, modelInput, internalFlagsOf, isTbc, isTbd, num, quote, rowDef, specLabel, validateSpec } from '../../domain/engine';
+import { INTERNAL_KEYS, ALL_ROWS, computedValue, specFor, modelInput, internalFlagsOf, isTbc, isTbd, num, quote, rowDef, specLabel, validateSpec, cleanOmit, sentRows } from '../../domain/engine';
 import { applyBomEdit, BOM_COLUMNS, BomEditError, BomFetchError, mergeSapFetch, type FetchResult } from '../../domain/bomMaster';
 import { requestOfVersion } from '../../domain/requests';
 import { SAP_BOM_IS_SAMPLE, sapBomRows } from '../../domain/bomMaster/sapSource';
@@ -931,6 +931,8 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         if (!(COSTABLE_STATUSES as readonly string[]).includes(rq.status)) throw new ApiError(409, 'This model is ' + rq.status.toLowerCase() + '; send a quote once it is costed again');
         const latest = DB.versions.filter((x) => x.model === v.model).sort((a, b) => b.v - a.v)[0];
         if (latest && latest.id !== v.id) throw new ApiError(409, 'v' + v.v + ' is not the latest version (v' + latest.v + '); send the latest');
+        const omit = cleanOmit(v.input.spec, input?.omit);
+        if (typeof omit === 'string') throw new ApiError(400, omit);
         const m = modelFind(v.model)!;
         const t = quoteTemplate(m.brand, m.name, m.code, v.v, v.quarter, v.total, v.basis, u.name);
         v.status = 'SENT'; v.sentTo = to.join(', ');
@@ -939,10 +941,10 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         { r.status = 'SENT'; r.hist.push({ t: nowStamp(), who: u.id, a: 'Sent customer sheet', n: 'v' + v.v + ' to ' + v.sentTo + (cc.length ? ' (cc ' + cc.join(', ') + ')' : '') }); }
         DB.mails.unshift({ t: nowStamp(), to: v.sentTo, ver: verId });
         DB.cpLibrary.forEach((x) => { if (x.rm === v.req) x.approved = true; });
-        sentMail.id = mail({ kind: 'quote', costing: true, rm: v.req, to, cc, subject: t.subject, body: t.body, attachment: { name: 'BOM_Costing_' + m.code.replace(/[^A-Za-z0-9._-]+/g, '_') + '_v' + v.v + '_customer.xlsx', rows: 0 } }).id;
-        v.shares = [...(v.shares ?? []), { t: nowStamp(), mailId: sentMail.id, to: v.sentTo }];
+        sentMail.id = mail({ kind: 'quote', costing: true, rm: v.req, to, cc, subject: t.subject, body: t.body, attachment: { name: 'BOM_Costing_' + m.code.replace(/[^A-Za-z0-9._-]+/g, '_') + '_v' + v.v + '_customer.xlsx', rows: sentRows(v.input.spec, omit).length } }).id;
+        v.shares = [...(v.shares ?? []), { t: nowStamp(), mailId: sentMail.id, to: v.sentTo, ...(omit.length ? { omit } : {}) }];
         notify([r.kam ?? ''], { kind: 'quote', title: 'Quote sent: ' + m.code, body: u.name + ' sent the quotation to ' + to.length + ' customer contact' + (to.length > 1 ? 's' : '') + '.', rm: r.id });
-        audit(u.id, 'Emailed customer sheet v' + v.v + ' to ' + v.sentTo, v.req);
+        audit(u.id, 'Emailed customer sheet v' + v.v + ' to ' + v.sentTo + (omit.length ? ' (' + omit.length + ' field' + (omit.length > 1 ? 's' : '') + ' left out)' : ''), v.req);
         return v;
       }, 900),
 

@@ -161,7 +161,7 @@ Other pure logic, each with tests in `src/domain/*.test.ts`:
 | GET | /api/costing/change-point-prices | change point price library, Costing only |
 | GET, POST | /api/costing/pr-lines | Purchase Requisition lines `{pc, vendor, date, qty, rate}`, Costing only; POST validates every field (used by "Simulate spike") |
 | GET | /api/brands; /api/brands/models/:id/specs | KAM, heads, Costing; approved specs newest first; `quote` only for Costing |
-| POST | /api/mail/send | `{versionId, to[], cc[]}`: at least one To, every address valid, max 10 each; subject/body from the template; customer xlsx attached; logged to the timeline and Outbox; approves the request's change point prices |
+| POST | /api/mail/send (`omit`: customer fields left out, 5 Dec) | `{versionId, to[], cc[]}`: at least one To, every address valid, max 10 each; subject/body from the template; customer xlsx attached; logged to the timeline and Outbox; approves the request's change point prices |
 | GET, POST | /api/customer-requests; /api/requests (create) | `CustomerRequest` (brand, summary, attachment, reply-by, priority, head); no models in the input |
 | PATCH | /api/customer-requests/:id/allocate | head of the request only; NEW → Awaiting models (or its existing models to RND) |
 | POST | /api/customer-requests/:id/models | assigned engineer only; 1–12 models `{name?, code?, criteria, ref?}`; each becomes a request-model at RND |
@@ -300,6 +300,9 @@ The BOM items as fetched from SAP (which is not sanitised), kept in the portal a
 - Fetch from SAP never overwrites a correction. If SAP's own value changed under a correction, the cell is flagged (amber) with Keep the correction / Use SAP's new value. Items SAP no longer returns stay, struck through, flagged "Not in SAP".
 - Amber's SAP rows are client data: `src/domain/bomMaster/sap.local.json` is gitignored; without it the demo uses a made-up sample in the same format.
 
+### Customer sheet: choose the fields to send
+The customer view of a quotation (`/customer/:verId`) has a tick per field, grouped by section (section ticks, Tick all / Untick all). Everything is ticked by default; a version already sent opens with what was left out last time. Unticked fields are left out of the emailed attachment and the .xlsx export (a sheet row is dropped when all its fields are unticked). `POST /api/mail/send` takes `omit` (customer-sheet field keys; unknown keys or leaving everything out → 400) and records it on the share. Only the person costing the model can change the ticks; others see them read-only. The internal view marks each row Sent, Left out by Costing, or Removed for customer.
+
 ### Acceptance checklist: 5 Dec change points
 D1. The role picker lists exactly Amber's users; Vivek Sharma appears as Key Account Manager and as Costing Manager.
 D2. Mahender approves REQ-2611-021-M1 → Vivek (Costing Manager) is notified and sees it under To allocate; allocates it to Harpreet → Harpreet is notified and costs it; Vivek opens it read-only (banner, no inputs, no send).
@@ -308,7 +311,8 @@ D4. Vivek reallocates REQ-2611-025-M1 to Harpreet: Saurabh is told and loses it;
 D5. Workbench → Costing Specifications shows Model on top, IDU left, ODU right, with unit totals.
 D6. BOM Master as Saurabh: type in a cell → tinted, history shows SAP's value; revert works; AutoFilter on Product name shows "OUTDOOR UNIT" and "Outdoor Unit" separately; Fetch from SAP keeps the correction.
 D7. As Satbir or Navdeep the BOM Master is read-only; as the KAM it is a restricted tab.
-D8. Tests: `src/api/mock/costingAllocation.test.ts`, `src/domain/bomMaster/bomMaster.test.ts`, `src/domain/costingSpecs.test.ts`.
+D8. Customer sheet: untick Tonnage and Star Rating → the attachment line says 91 of 93 fields; send; the Outbox attachment shows the sent count; reopening the sheet keeps them unticked.
+D9. Tests: `src/api/mock/costingAllocation.test.ts`, `src/api/mock/customerFields.test.ts`, `src/domain/bomMaster/bomMaster.test.ts`, `src/domain/costingSpecs.test.ts`.
 
 ## Amber template
 

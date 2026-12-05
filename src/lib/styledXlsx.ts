@@ -18,6 +18,8 @@ export interface StyledExportInput {
   changes: ChangePoint[];
   parts: NewPart[];
   customer: boolean;
+  /** Customer export only: field keys Costing chose not to send; a row is left out when all its fields are. */
+  omit?: string[];
   /** Picture bytes by layout file name (idu.png …); per-model IDU/ODU/Remote pictures go in `own`. */
   pictures: Record<string, Uint8Array>;
   own?: Partial<Record<PicSlot, { bytes: Uint8Array; ext: 'png' | 'jpeg' }>>;
@@ -73,6 +75,8 @@ export function buildStyledXlsx(inp: StyledExportInput): Uint8Array {
     if (head && internal.length) for (let r = head.r; r <= Math.max(...internal); r++) drop.add(r);
     [...rm.values()].filter((r) => r.mode === 'base').forEach((r) => drop.add(r.r));
     [blocks.changes, blocks.parts].forEach((b) => { if (b) for (let r = b.r1; r <= b.r2; r++) drop.add(r); });
+    const out = new Set(inp.omit ?? []);
+    if (out.size) [...rm.values()].filter((r) => r.keys.every((k) => out.has(k))).forEach((r) => drop.add(r.r));
   }
 
   // Source row → output rows (a list block grows past its six rows when it has more entries).
