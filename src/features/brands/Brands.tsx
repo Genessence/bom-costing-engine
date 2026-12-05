@@ -13,7 +13,7 @@ import { ActivityPanel } from '../../components/ActivityFeed';
 import { useUiState } from '../../state/uiMemory';
 import type { ApprovedSpec, BrandSummary, SimilarHit } from '../../domain/types';
 import { useSession, useUser } from '../../state/session';
-import { canRemark } from '../../domain/permissions';
+import { canRemark, isCosting } from '../../domain/permissions';
 import { useLoad } from '../../state/useLoad';
 import { RemarksPanel, RevisionsPanel } from '../spec/SpecSide';
 
@@ -93,7 +93,7 @@ function ModelSpecs({ brand, modelId }: { brand: string; modelId: string }) {
   const [open, setOpen] = useState<string | null>(null);
   const state = useLoad(async () => { const s = await api.brandSpecs(modelId); setSpecs(s); setOpen((o) => o ?? s[0]?.rm ?? null); }, [modelId]);
   const m = findModel(modelId);
-  const costing = u.role === 'costing';
+  const costing = isCosting(u.role);
   const [tab, setTab] = useUiState<'specs' | 'activity'>('brandTab', () => 'specs');
   const latest = specs[0]?.request;
   return (

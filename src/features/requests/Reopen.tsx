@@ -5,7 +5,7 @@ import { useRef, useState } from 'react';
 import { api } from '../../api';
 import { Avatar, busyLabel, person } from '../../components/ui';
 import { downloadAttachment, MAIL_ACCEPT, readUpload, sizeText } from '../../lib/files';
-import { isHeadOf, seesCosts, COSTABLE_STATUSES } from '../../domain/permissions';
+import { canCost, isHeadOf, seesCosts, COSTABLE_STATUSES } from '../../domain/permissions';
 import { fmt } from '../../domain/format';
 import type { Person, ReopenReason, Request } from '../../domain/types';
 import type { UploadFile } from '../../api';
@@ -16,7 +16,7 @@ const REASONS: [ReopenReason, string][] = [['cost', 'Cost improvement'], ['spec'
 
 export function canReopen(u: Person, x: Request): boolean {
   if (!(COSTABLE_STATUSES as readonly string[]).includes(x.status) || !x.shared?.length) return false;
-  return u.role === 'costing' || (u.role === 'rnd' && x.assignee === u.id) || (u.role === 'lead' && isHeadOf(u, x));
+  return canCost(u, x) || (u.role === 'rnd' && x.assignee === u.id) || (u.role === 'lead' && isHeadOf(u, x));
 }
 
 export function ReopenPanel({ x }: { x: Request }) {

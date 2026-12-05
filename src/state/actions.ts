@@ -2,6 +2,7 @@
 import { useCallback } from 'react';
 import { api } from '../api';
 import type { RateMode } from '../domain/types';
+import { isCosting } from '../domain/permissions';
 import { useSession } from './session';
 import { useToast } from './toasts';
 
@@ -22,7 +23,7 @@ export function useResetDemo() {
     try {
       await api.resetDemo();
       const keys: Parameters<typeof refresh> = ['requests', 'groups', 'catalog', 'audit'];
-      if (user?.role === 'costing') keys.push('versions', 'com', 'scenarios', 'features');
+      if (user && isCosting(user.role)) keys.push('versions', 'com', 'scenarios', 'features');
       await refresh(...keys);
       toast('Demo data restored to the starting point');
     } catch (e) {

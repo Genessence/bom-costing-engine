@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError } from '../../api';
 import { Donut } from '../../components/charts/Donut';
@@ -7,10 +7,10 @@ import { Drawer } from '../../components/Drawer';
 import { busyLabel, Loaded, person, Swatch } from '../../components/ui';
 import { COIL_NOTE, quote, specLabel } from '../../domain/engine';
 import { fmt, fmtIdx } from '../../domain/format';
-import { COSTABLE_STATUSES } from '../../domain/permissions';
+import { canCost, COSTABLE_STATUSES } from '../../domain/permissions';
 import { refModelById, COLORS, COMMODITIES, FEATURES, featureKey, IDU_CHASSIS, MAT_NAME, matColor, ODU_CHASSIS, OVERHEADS, QUARTER_BASIS, STATUS, ZONE_NAME } from '../../domain/seed';
 import type { CostLine, FeatureKey, MatCode, PriceMode, QuoteInput, Request, Version, WeightCode } from '../../domain/types';
-import { useSession } from '../../state/session';
+import { useSession, useUser } from '../../state/session';
 import { useToast } from '../../state/toasts';
 import { useUiState } from '../../state/uiMemory';
 import { useLoad } from '../../state/useLoad';
@@ -21,6 +21,8 @@ import { CostingSpecsCard } from './CostingSpecsCard';
 import { findModel } from '../../domain/modelRegistry';
 
 const model = findModel;
+/** Read-only workbench: the Costing Manager following a model allocated to someone else. Cells show values only. */
+const ReadOnly = createContext(false);
 const WEIGHT_KEYS: WeightCode[] = ['CU', 'AL', 'ST', 'PL', 'RF'];
 
 interface WbState {
@@ -40,16 +42,19 @@ function chassisOf(spec: string | undefined, model: string, list: Record<string,
 export function Workbench() {
   const { id = '' } = useParams();
   const { data, mode, patch } = useSession();
+  const user = useUser();
   const x = data.requests.find((r) => r.id === id);
   const ok = !!x && (COSTABLE_STATUSES as readonly string[]).includes(x.status);
   const state = useLoad(async () => {
     if (!x || !ok) return;
     const m = model(x.model);
+    // Opening the workbench starts costing, only for whoever may cost it (the Costing Manager takes an unallocated model).
     const [, , com, req] = await Promise.all([
-      api.chassis(chassisOf(x.spec.iduCh, m.idu, IDU_CHASSIS, 'i2')), api.chassis(chassisOf(x.spec.oduCh, m.odu, ODU_CHASSIS, 'A24')), api.commodities(mode), api.startCosting(x.id, mode === 'aicm' ? 'AICM' : 'Manual'),
+      api.chassis(chassisOf(x.spec.iduCh, m.idu, IDU_CHASSIS, 'i2')), api.chassis(chassisOf(x.spec.oduCh, m.odu, ODU_CHASSIS, 'A24')), api.commodities(mode),
+      canCost(user, x) ? api.startCosting(x.id, mode === 'aicm' ? 'AICM' : 'Manual') : Promise.resolve(x),
     ]);
     patch({ com });
-    if (req.status !== x.status) patch({ requests: data.requests.map((r) => (r.id === req.id ? req : r)) });
+    if (req.status !== x.status || req.coster !== x.coster) patch({ requests: data.requests.map((r) => (r.id === req.id ? req : r)) });
   }, [id]);
 
   if (!x) return <div className="empty">Request not found.</div>;
@@ -62,11 +67,13 @@ export function Workbench() {
       </>
     );
   }
-  return <Loaded state={state} text="Loading chassis masters and rates">{() => <Bench x={x} />}</Loaded>;
+  const ro = !canCost(user, x);
+  return <Loaded state={state} text="Loading chassis masters and rates">{() => <ReadOnly.Provider value={ro}><Bench x={x} /></ReadOnly.Provider>}</Loaded>;
 }
 
 function Bench({ x }: { x: Request }) {
   const { data, ctx, snap, mode, basisLabel, refresh, patch, pricePeriod, pricePeriods, setPricePeriod } = useSession();
+  const ro = useContext(ReadOnly);
   const toast = useToast();
   const nav = useNavigate();
   const m = model(x.model);
@@ -177,9 +184,10 @@ function Bench({ x }: { x: Request }) {
           </select>
           <button className="btn" onClick={() => nav('/spec/' + x.id)}>View spec</button>
           <button className="btn" onClick={() => nav('/simulation')}>Simulate rates</button>
-          <button className="btn primary" onClick={() => setDrawer(true)}>Save as version {vers.length + 1}</button>
+          {ro ? null : <button className="btn primary" onClick={() => setDrawer(true)}>Save as version {vers.length + 1}</button>}
         </div>
       </div>
+      {ro ? <div className="note" role="status" style={{ marginBottom: 12 }}><b>Read-only.</b> This model is allocated to {person(x.coster).name} for costing. You see their prices and versions as they work; to take it over, reallocate it from <Link to={'/requests/' + x.id}>the request</Link>.</div> : null}
 
       <CostingSpecsCard x={x} c={c} />
       {adjLines.length ? <div className="note" style={{ marginBottom: 12 }} role="status"><b>Critical-component adjustments for {pricePeriod}:</b> {adjLines.map((l) => l.name + ' ' + (l.adj!.delta < 0 ? '−' : '+') + fmt.inr(Math.abs(l.adj!.delta)) + ' (' + l.adj!.label + ')').join('; ')}. The LBP stays the base; the adjustment is shown separately and saved with the version.</div> : null}
@@ -270,7 +278,7 @@ function Bench({ x }: { x: Request }) {
                       <td className="r">{adderEdit === f.k
                         ? <span className="adder-edit"><MoneyCell key={f.k + ':' + ctx.features[f.k]} id={'fa-' + f.k} label={'Adder price for ' + f.label + ', applies to all quotes'} value={ctx.features[f.k]} autoFocus onCommit={(v) => setFeaturePrice(f.k, v)} onCancel={() => setAdderEdit(null)} />
                             <span className="small sub">Applies to every quote. Enter saves, Esc cancels.</span></span>
-                        : <span className="row-x" style={{ justifyContent: 'flex-end' }}><span className="num">{fmt.inr(ctx.features[f.k])}</span><button className="btn sm ghost" onClick={() => setAdderEdit(f.k)}>Edit<span className="sr-only"> adder price for {f.label}</span></button></span>}</td>
+                        : <span className="row-x" style={{ justifyContent: 'flex-end' }}><span className="num">{fmt.inr(ctx.features[f.k])}</span>{ro ? null : <button className="btn sm ghost" onClick={() => setAdderEdit(f.k)}>Edit<span className="sr-only"> adder price for {f.label}</span></button>}</span>}</td>
                     </tr>
                   );
                 })}
@@ -399,6 +407,7 @@ function MoneyCell({ id, label, value, placeholder, autoFocus, suggest, onCommit
   id: string; label: string; value: number | null; placeholder?: string; autoFocus?: boolean; suggest?: number | null;
   onCommit(raw: string): Promise<string | null>; onCancel?(): void;
 }) {
+  const ro = useContext(ReadOnly);
   const saved = value == null ? '' : String(value);
   const init = saved;
   const [v, setV] = useState(init);
@@ -411,6 +420,7 @@ function MoneyCell({ id, label, value, placeholder, autoFocus, suggest, onCommit
     setBusy(false);
     setErr(e);
   };
+  if (ro) return <span className="num" aria-label={label}>{value == null ? <span className="muted">—</span> : (value < 0 ? '−' : '') + fmt.inr(Math.abs(value))}</span>;
   return (
     <span className="money-cell">
       <input id={id} className={'cell num' + (value == null && suggest != null ? ' suggested' : '')} value={v} inputMode="decimal" aria-label={label}
@@ -458,6 +468,7 @@ function SaveDrawer(p: { onClose(): void; onSave(note: string): void; saving: bo
 /** Versions of this model: shared-with-customer badges (date, Outbox link) and "Customer approved (final)", one per model. */
 function VersionList({ vers, onChanged }: { vers: Version[]; onChanged(): void }) {
   const toast = useToast();
+  const ro = useContext(ReadOnly);
   const [ask, setAsk] = useState<{ v: Version; msg: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const mark = async (v: Version, replace = false) => {
@@ -477,7 +488,7 @@ function VersionList({ vers, onChanged }: { vers: Version[]; onChanged(): void }
           <div className="row-x" style={{ flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
             {(v.shares ?? []).map((sh) => <span key={sh.t} className="chip share">Shared with customer {sh.t.slice(0, 10)}{sh.mailId ? <> · <Link to={'/outbox?mail=' + sh.mailId}>Outbox</Link></> : null}</span>)}
             {v.final ? <span className="chip final">Customer approved (final), {v.final.t.slice(0, 10)}</span>
-              : v.shares?.length ? <button className="btn sm ghost" disabled={busy} onClick={() => void mark(v)}>Mark customer approved<span className="sr-only"> v{v.v}</span></button> : null}
+              : v.shares?.length && !ro ? <button className="btn sm ghost" disabled={busy} onClick={() => void mark(v)}>Mark customer approved<span className="sr-only"> v{v.v}</span></button> : null}
           </div>
         </li>
       ))}</ul>

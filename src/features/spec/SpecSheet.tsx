@@ -30,7 +30,7 @@ import { findModel } from '../../domain/modelRegistry';
 interface CellMark { from?: string; to?: string; who?: string; t?: string; remarks?: number }
 
 const model = findModel;
-const OWNERS = [...ENGINEERS, 'navdeep', 'mahendra'];
+const OWNERS = [...ENGINEERS, 'navdeep', 'mahender'];
 const uid = () => Math.random().toString(36).slice(2, 9);
 const INTERNAL_KEY = /^i[A-Z]/;
 

@@ -110,6 +110,9 @@ export interface ApiClient {
   reopen(id: string, input: ReopenInput): Promise<Request>;
   /** PATCH /api/requests/:rmId/allocate (the request's R&D head only; engineer must be in the head's team) */
   allocate(id: string, assignee: string): Promise<Request>;
+  /** PATCH /api/requests/:rmId/costing-owner — the Costing Manager allocates (or reallocates, or keeps) an approved model
+   *  for costing; `coster` is someone in the costing team. A Costing Team member then sees only their own models. */
+  allocateCosting(id: string, coster: string): Promise<Request>;
   /** PUT /api/requests/:id/spec (assigned R&D only; writes the spec log) */
   saveSpec(id: string, patch: SpecPatch): Promise<Request>;
   /** PUT /api/requests/:id/spec/internal (Costing only; the internal costing summary rows) */

@@ -23,7 +23,7 @@ describe('mock API', () => {
 
   it('logs every call with method, path and status', async () => {
     const api = mk();
-    await api.login('rahul');
+    await api.login('vivek_kam');
     await api.requests();
     const log = inspector.getState().log;
     expect(log[0]).toMatchObject({ method: 'GET', path: '/api/requests', status: 200 });
@@ -32,11 +32,11 @@ describe('mock API', () => {
 
   it('returns 403 for forbidden roles and logs it', async () => {
     const api = mk();
-    await api.login('rahul');
-    await expect(api.allocate('REQ-2611-022-M1', 'ritika')).rejects.toMatchObject({ status: 403 });
+    await api.login('vivek_kam');
+    await expect(api.allocate('REQ-2611-022-M1', 'satbir')).rejects.toMatchObject({ status: 403 });
     await expect(api.commodities('aicm')).rejects.toBeInstanceOf(ApiError);
     await expect(api.versions()).rejects.toMatchObject({ status: 403 });
-    await api.login('ritika');
+    await api.login('satbir');
     await expect(api.saveVersion('REQ-2610-008-M1', {} as never)).rejects.toMatchObject({ status: 403 });
     await expect(api.chassis('i2')).rejects.toMatchObject({ status: 403 });
     await expect(api.sapLpp(['PCB-MGM-I470'])).rejects.toMatchObject({ status: 403 });
@@ -46,7 +46,7 @@ describe('mock API', () => {
 
   it('hides internal rows, change-point costs and part prices from roles other than Costing', async () => {
     const api = mk();
-    await api.login('ritika');
+    await api.login('satbir');
     const r = (await api.requests()).find((x) => x.id === 'REQ-2611-024-M1')!;
     expect(r.spec.iEva).toBeUndefined();
     expect(r.ref).toEqual({ evMismatch: true, cdMismatch: false }) // flags only: never the internal wall values;
@@ -60,7 +60,7 @@ describe('mock API', () => {
 
   it('never shows internal rows in the change log, or quoted prices in the timeline, to other roles', async () => {
     const api = mk();
-    await api.login('ritika');
+    await api.login('satbir');
     await api.saveSpec('REQ-2611-019-M1', { fields: { evWall: '0.28' } }); // regenerates the internal rows
     const r = (await api.requests()).find((x) => x.id === 'REQ-2611-019-M1')!;
     expect(r.specLog.some((l) => l.k.startsWith('i') && /^i[A-Z]/.test(l.k))).toBe(false);
@@ -70,7 +70,7 @@ describe('mock API', () => {
 
   it('rejects values that do not fit the field', async () => {
     const api = mk();
-    await api.login('ritika');
+    await api.login('satbir');
     await expect(api.saveSpec('REQ-2611-019-M1', { fields: { capFL: 'lots' } })).rejects.toMatchObject({ status: 400 });
     await expect(api.saveSpec('REQ-2611-019-M1', { fields: { baseModel: 'M-NOPE' } })).rejects.toMatchObject({ status: 400 });
     await expect(api.saveSpec('REQ-2611-019-M1', { fields: { baseModel: 'M-DK18' } })).resolves.toBeTruthy(); // any model with a BOM
@@ -85,29 +85,29 @@ describe('mock API', () => {
     expect(dk.changes[0].cost).toBe(-210);
     const db = (api as unknown as { _db(): { requests: { id: string; status: string; assignee: string }[] } })._db();
     const raw = db.requests.find((x) => x.id === 'REQ-2611-014-M1')!;
-    raw.status = 'RND'; raw.assignee = 'ritika';
-    await api.login('ritika');
+    raw.status = 'RND'; raw.assignee = 'satbir';
+    await api.login('satbir');
     const same = await api.saveSpec(dk.id, { changes: dk.changes.map(({ cost: _c, ...c }) => c) }); // eslint-disable-line @typescript-eslint/no-unused-vars
     await api.login('vivek');
     expect((await api.requests()).find((x) => x.id === dk.id)!.changes[0].cost).toBe(-210);
-    await api.login('ritika');
+    await api.login('satbir');
     await api.saveSpec(dk.id, { changes: same.changes.map((c) => ({ ...c, to: 'Different panel' })) });
     await api.login('vivek');
     expect((await api.requests()).find((x) => x.id === dk.id)!.changes[0].cost).toBeNull();
-    await api.login('ritika');
+    await api.login('satbir');
     await expect(api.saveSpec(dk.id, { changes: [same.changes[0], same.changes[0]] })).rejects.toMatchObject({ status: 400 });
   });
 
   it('runs the request workflow NEW → AWAITING → RND → SUBMITTED → APPROVED → COSTING → COSTED → SENT', async () => {
     const api = mk();
-    await api.login('rahul');
+    await api.login('vivek_kam');
     const g = await api.createRequest({ brand: 'Voltas', summary: 'x', head: 'navdeep', due: '2026-12-02', priority: 'Medium' });
     expect(g).toMatchObject({ id: 'REQ-2611-027', status: 'NEW', lead: 'navdeep', assignee: null });
     await api.login('navdeep');
-    expect((await api.allocateRequest(g.id, 'ritika')).status).toBe('AWAITING');
-    await api.login('ritika');
+    expect((await api.allocateRequest(g.id, 'satbir')).status).toBe('AWAITING');
+    await api.login('satbir');
     const [r] = await api.addModels(g.id, [{ code: 'VL-NEW-18K', criteria: {}, ref: 'M-VL18' }]);
-    expect(r).toMatchObject({ id: 'REQ-2611-027-M1', status: 'RND', assignee: 'ritika', lead: 'navdeep' });
+    expect(r).toMatchObject({ id: 'REQ-2611-027-M1', status: 'RND', assignee: 'satbir', lead: 'navdeep' });
     await fillFrom(api, r.id, vl);
     const s = await api.saveSpec(r.id, { fields: { iseer: '4.3' } });
     expect(s.spec.iseer).toBe('4.3');
@@ -136,7 +136,7 @@ describe('mock API', () => {
     expect(sent).toMatchObject({ kind: 'quote', to: ['buyer@voltas.example', 'head@voltas.example'], cc: ['kam@amber.example'] });
     expect(sent.subject).toMatch(/quotation v1/);
     expect(sent.attachment?.name).toMatch(/_customer\.xlsx$/);
-    await api.login('rahul');
+    await api.login('vivek_kam');
     const seenByKam = (await api.outbox())[0];
     expect(seenByKam.body).not.toMatch(/₹/);
     expect(JSON.stringify([seenByKam.to, seenByKam.cc])).not.toMatch(/voltas|amber\.example/);
@@ -145,32 +145,30 @@ describe('mock API', () => {
 
   it('KAM logs a request with no model selection; the engineer adds models: Awaiting models → RND', async () => {
     const api = mk();
-    await api.login('rahul');
+    await api.login('vivek_kam');
     await expect(api.createRequest({ brand: 'Voltas', summary: '', head: 'navdeep', due: '2026-12-02', priority: 'Low' })).rejects.toMatchObject({ status: 400 });
-    await expect(api.createRequest({ brand: 'Voltas', summary: 'x', head: 'ritika', due: '2026-12-02', priority: 'Low' })).rejects.toMatchObject({ status: 400 });
-    await expect(api.createRequest({ brand: 'Voltas', summary: 'x', head: 'deepa', due: '2026-12-02', priority: 'Low', attachment: { name: 'spec.pdf', type: 'application/pdf', dataUrl: 'data:application/pdf;base64,' + btoa('not a pdf') } })).rejects.toMatchObject({ status: 400 });
+    await expect(api.createRequest({ brand: 'Voltas', summary: 'x', head: 'satbir', due: '2026-12-02', priority: 'Low' })).rejects.toMatchObject({ status: 400 });
+    await expect(api.createRequest({ brand: 'Voltas', summary: 'x', head: 'mahender', due: '2026-12-02', priority: 'Low', attachment: { name: 'spec.pdf', type: 'application/pdf', dataUrl: 'data:application/pdf;base64,' + btoa('not a pdf') } })).rejects.toMatchObject({ status: 400 });
     // The request input has no model field at all; an attachment must really be a PDF or Excel file.
-    const g = await api.createRequest({ brand: 'Voltas', summary: 'Range refresh', head: 'deepa', due: '2026-12-02', priority: 'High', attachment: { name: 'Voltas spec.pdf', type: 'application/pdf', dataUrl: 'data:application/pdf;base64,' + btoa('%PDF-1.4 demo') } });
+    const g = await api.createRequest({ brand: 'Voltas', summary: 'Range refresh', head: 'mahender', due: '2026-12-02', priority: 'High', attachment: { name: 'Voltas spec.pdf', type: 'application/pdf', dataUrl: 'data:application/pdf;base64,' + btoa('%PDF-1.4 demo') } });
     expect(g.status).toBe('NEW');
     expect(g.attachment?.name).toBe('Voltas spec.pdf');
     expect((await api.requests()).some((r) => r.group === g.id)).toBe(false);
-    await api.login('nikhil');
+    await api.login('satbir');
     await expect(api.addModels(g.id, [{ criteria: {} }])).rejects.toMatchObject({ status: 403 }); // not allocated yet
-    await api.login('deepa');
-    await expect(api.allocateRequest(g.id, 'sana')).rejects.toMatchObject({ status: 400 }); // not in Deepa's team
-    expect((await api.allocateRequest(g.id, 'nikhil')).status).toBe('AWAITING');
+    await api.login('mahender');
+    await expect(api.allocateRequest(g.id, 'saurabh')).rejects.toMatchObject({ status: 400 }); // not an engineer in Mahender's team
+    expect((await api.allocateRequest(g.id, 'satbir')).status).toBe('AWAITING');
     expect((await api.file(g.attachment!.id)).meta.name).toBe('Voltas spec.pdf');
-    await api.login('meera');
-    await expect(api.addModels(g.id, [{ criteria: {} }])).rejects.toMatchObject({ status: 403 }); // allocated to Nikhil
     await api.login('vivek');
     await expect(api.addModels(g.id, [{ criteria: {} }])).rejects.toMatchObject({ status: 403 }); // R&D only
     await api.login('admin');
     await expect(api.file(g.attachment!.id)).rejects.toMatchObject({ status: 403 });
-    await api.login('nikhil');
+    await api.login('satbir');
     expect((await api.file(g.attachment!.id)).dataUrl).toMatch(/^data:application\/pdf;base64,/);
     const made = await api.addModels(g.id, [{ criteria: {} }, { code: 'VL-X1', criteria: {}, ref: 'M-VL18' }, { name: 'Window 9K', criteria: {} }]);
     expect(made.map((m) => m.id)).toEqual([g.id + '-M1', g.id + '-M2', g.id + '-M3']);
-    expect(made.every((m) => m.status === 'RND' && m.assignee === 'nikhil' && m.lead === 'deepa')).toBe(true);
+    expect(made.every((m) => m.status === 'RND' && m.assignee === 'satbir' && m.lead === 'mahender')).toBe(true);
     expect((await api.customerRequests()).find((x) => x.id === g.id)?.status).toBe('ACTIVE');
     await expect(api.addModels(g.id, [{ code: 'VL-X1', criteria: {} }])).rejects.toMatchObject({ status: 409 }); // code taken
     await expect(api.addModels(g.id, [{ criteria: {}, ref: 'M-NOPE' }])).rejects.toMatchObject({ status: 400 });
@@ -179,33 +177,34 @@ describe('mock API', () => {
     expect(models.filter((m) => m.custom).map((m) => m.code)).toContain('VL-X1');
     // The seeded request at "Awaiting models" works the same way.
     const seeded = (await api.customerRequests()).find((x) => x.id === 'REQ-2611-026')!;
-    expect(seeded).toMatchObject({ status: 'AWAITING', assignee: 'ritika' });
+    expect(seeded).toMatchObject({ status: 'AWAITING', assignee: 'satbir' });
   });
 
   it('legacy requests logged with models still allocate (all models to the engineer)', async () => {
     const api = mk();
     await api.login('navdeep');
-    const g = await api.allocateRequest('REQ-2611-022', 'arjun');
+    const g = await api.allocateRequest('REQ-2611-022', 'satbir');
     expect(g.status).toBe('ACTIVE');
-    expect((await api.requests()).find((r) => r.id === 'REQ-2611-022-M1')).toMatchObject({ status: 'RND', assignee: 'arjun' });
+    expect((await api.requests()).find((r) => r.id === 'REQ-2611-022-M1')).toMatchObject({ status: 'RND', assignee: 'satbir' });
   });
 
   it('a head cannot act on another team\'s request, or allocate outside the team', async () => {
     const api = mk();
-    await api.login('mahendra');
-    await expect(api.allocate('REQ-2611-022-M1', 'sana')).rejects.toMatchObject({ status: 403 }); // routed to Navdeep
-    await expect(api.allocateRequest('REQ-2611-022', 'sana')).rejects.toMatchObject({ status: 403 });
+    await api.login('mahender');
+    await expect(api.allocate('REQ-2611-022-M1', 'satbir')).rejects.toMatchObject({ status: 403 }); // routed to Navdeep
+    await expect(api.allocateRequest('REQ-2611-022', 'satbir')).rejects.toMatchObject({ status: 403 });
     await expect(api.decide('REQ-2611-024-M1', false, 'not mine')).rejects.toMatchObject({ status: 403 });
     await api.login('navdeep');
-    await expect(api.allocate('REQ-2611-022-M1', 'sana')).rejects.toMatchObject({ status: 400 }); // Sana is in Mahendra's team
-    expect((await api.allocate('REQ-2611-022-M1', 'arjun')).assignee).toBe('arjun');
-    await api.login('mahendra');
+    await expect(api.allocate('REQ-2611-022-M1', 'harpreet')).rejects.toMatchObject({ status: 400 }); // Costing, not an engineer in the team
+    await expect(api.allocate('REQ-2611-022-M1', 'mahender')).rejects.toMatchObject({ status: 400 }); // the other head
+    expect((await api.allocate('REQ-2611-022-M1', 'satbir')).assignee).toBe('satbir');
+    await api.login('mahender');
     expect((await api.decide('REQ-2611-021-M1', false, 'Recheck the blue fin')).status).toBe('RETURNED');
   });
 
   it('new parts are matched against SAP, and an unmatched part never blocks submit, approve, costing or a version', async () => {
     const api = mk();
-    await api.login('ritika');
+    await api.login('satbir');
     const r = (await api.requests()).find((x) => x.id === 'REQ-2611-019-M1')!;
     const parts = [
       { id: 'n1', pc: '', desc: 'ODU motor mtg brkt', make: '', qty: 2 },
@@ -231,7 +230,7 @@ describe('mock API', () => {
 
   it('item master search, lookup and re-check carry no prices for any role', async () => {
     const api = mk();
-    await api.login('rahul');
+    await api.login('vivek_kam');
     const hits = await api.searchItemMaster('wifi module');
     expect(hits[0].item.pc).toBe('ITM-600501');
     expect(JSON.stringify(hits)).not.toMatch(/lpp|price|₹/i);
@@ -246,17 +245,17 @@ describe('mock API', () => {
 
   it('remarks only from people on the request; notes, outbox recipients and scenario audit stay with Costing', async () => {
     const api = mk();
-    await api.login('deepa'); // another team's head
+    await api.login('navdeep'); // another team's head
     await expect(api.addRemark('REQ-2611-017-M1', { text: 'hi' })).rejects.toMatchObject({ status: 403 });
-    await api.login('ritika'); // not the assignee
+    await api.login('admin');
     await expect(api.addRemark('REQ-2611-017-M1', { text: 'hi' })).rejects.toMatchObject({ status: 403 });
-    await api.login('sana');
-    expect((await api.addRemark('REQ-2611-017-M1', { text: 'Checked' })).remarks.at(-1)!.who).toBe('sana');
+    await api.login('satbir');
+    expect((await api.addRemark('REQ-2611-017-M1', { text: 'Checked' })).remarks.at(-1)!.who).toBe('satbir');
     await api.login('vivek');
     await api.saveScenario({ name: 'Copper ₹1,700', pct: { CU: 5, AL: 0, FX: 0, ST: 0, PL: 0, CP: 0, RF: 0 }, models: ['M-VL18'] });
     await expect(api.saveScenario({ name: 'x', pct: { CU: 500, AL: 0, FX: 0, ST: 0, PL: 0, CP: 0, RF: 0 }, models: ['M-VL18'] })).rejects.toMatchObject({ status: 400 });
     const v = (await api.versions()).find((x) => x.status === 'SENT')!;
-    for (const who of ['rahul', 'mahendra', 'sana']) {
+    for (const who of ['vivek_kam', 'navdeep', 'satbir']) {
       await api.login(who);
       const r = (await api.requests()).find((x) => x.id === 'REQ-2611-017-M1')!;
       expect(r.note).not.toMatch(/21,500|₹/);
@@ -269,20 +268,20 @@ describe('mock API', () => {
 
   it('each submit makes a revision, emails the KAM and notifies the head and Costing with change points only', async () => {
     const api = mk();
-    await api.login('ritika');
+    await api.login('satbir');
     const id = 'REQ-2611-019-M1';
     await api.saveSpec(id, { fields: { iseer: '4.4', baseModel: 'M-CBU12K3S-A' } });
     const r1 = await api.submitSpec(id);
     expect(r1.revisions.map((r) => r.n)).toEqual([1]);
     await api.login('navdeep');
     await api.decide(id, false, 'Check noise');
-    await api.login('ritika');
+    await api.login('satbir');
     await api.saveSpec(id, { fields: { noise: '39' } });
     const r2 = await api.submitSpec(id);
     expect(r2.revisions.map((r) => r.n)).toEqual([1, 2]);
-    await api.login('rahul');
+    await api.login('vivek_kam');
     const mail = (await api.outbox()).find((m) => m.kind === 'submit')!;
-    expect(mail).toMatchObject({ kind: 'submit', to: ['rahul@ambergroupindia.example'], cc: ['navdeep@ambergroupindia.example'] });
+    expect(mail).toMatchObject({ kind: 'submit', to: ['vivek.sharma@ambergroupindia.example'], cc: ['navdeep@ambergroupindia.example'] });
     expect(mail.subject).toMatch(/Rev 2 submitted/);
     expect(mail.body).toMatch(/Indoor Noise: .* → 39/);
     expect(mail.body).not.toMatch(/₹|price|cost effect/i);
@@ -293,19 +292,19 @@ describe('mock API', () => {
       expect(n.body).toMatch(/Indoor Noise/);
       expect(n.body).not.toMatch(/₹/);
     }
-    await api.login('rahul');
+    await api.login('vivek_kam');
     const seen = await api.markSeen(id);
     expect(seen.seenRev).toBe(2);
   });
 
   it('remarks notify everyone else on the request, pinned to a cell; Costing money remarks stay with Costing', async () => {
     const api = mk();
-    await api.login('rahul');
+    await api.login('vivek_kam');
     const id = 'REQ-2611-019-M1';
     await expect(api.addRemark(id, { text: 'x', key: 'iEva' })).rejects.toMatchObject({ status: 403 });
     const r = await api.addRemark(id, { text: 'Customer wants 39 dB', key: 'noise' });
-    expect(r.remarks.at(-1)).toMatchObject({ who: 'rahul', key: 'noise' });
-    await api.login('ritika');
+    expect(r.remarks.at(-1)).toMatchObject({ who: 'vivek_kam', key: 'noise' });
+    await api.login('satbir');
     const n = (await api.notifications()).find((x) => x.kind === 'remark')!;
     expect(n).toMatchObject({ rm: id, key: 'noise' });
     await api.markRead([n.id]);
@@ -313,7 +312,7 @@ describe('mock API', () => {
     await api.login('vivek');
     const c = await api.addRemark(id, { text: 'Panel adds ₹180 per set' });
     expect(c.remarks.at(-1)!.priv).toBe(true);
-    for (const who of ['rahul', 'ritika', 'navdeep']) {
+    for (const who of ['vivek_kam', 'satbir', 'navdeep']) {
       await api.login(who);
       const rq = (await api.requests()).find((x) => x.id === id)!;
       expect(rq.remarks.some((m) => /₹/.test(m.text))).toBe(false);
@@ -323,7 +322,7 @@ describe('mock API', () => {
 
   it('change point prices go into the library (Costing only) and are approved when the quote is sent', async () => {
     const api = mk();
-    for (const who of ['rahul', 'navdeep', 'ritika']) { await api.login(who); await expect(api.cpLibrary()).rejects.toMatchObject({ status: 403 }); }
+    for (const who of ['vivek_kam', 'navdeep', 'satbir']) { await api.login(who); await expect(api.cpLibrary()).rejects.toMatchObject({ status: 403 }); }
     await api.login('vivek');
     const r = (await api.requests()).find((x) => x.id === 'REQ-2611-017-M1')!; // Voltas, COSTING
     const before = (await api.cpLibrary()).length;
@@ -342,7 +341,7 @@ describe('mock API', () => {
 
   it('PR lines are Costing only; a simulated PR line becomes a spike; the audit log carries no rate', async () => {
     const api = mk();
-    for (const who of ['rahul', 'navdeep', 'ritika', 'admin']) {
+    for (const who of ['vivek_kam', 'navdeep', 'satbir', 'admin']) {
       await api.login(who);
       await expect(api.prLines()).rejects.toMatchObject({ status: 403 });
       await expect(api.addPrLine({ pc: 'OFM-WEL-120', vendor: 'x', date: '2026-11-20', qty: 1, rate: 1 })).rejects.toMatchObject({ status: 403 });
@@ -360,13 +359,13 @@ describe('mock API', () => {
     await api.addPrLine({ pc: 'OFM-WEL-120', vendor: 'Welling', date: '2026-11-11', qty: 1000, rate: 930 });
     const s = spikeFor(await api.prLines(), 'OFM-WEL-120')!;
     expect(s.dir).toBe('up');
-    await api.login('rahul');
+    await api.login('vivek_kam');
     expect((await api.audit()).some((a) => /₹|930/.test(a.a + a.obj))).toBe(false);
   });
 
   it('Brands: Voltas has 5 models each with 1–3 approved specs and 2–4 revisions; quotes and costs are Costing only', async () => {
     const api = mk();
-    for (const who of ['ritika', 'admin']) { await api.login(who); await expect(api.brands()).rejects.toMatchObject({ status: 403 }); await expect(api.brandSpecs('M-VL18')).rejects.toMatchObject({ status: 403 }); }
+    for (const who of ['satbir', 'admin']) { await api.login(who); await expect(api.brands()).rejects.toMatchObject({ status: 403 }); await expect(api.brandSpecs('M-VL18')).rejects.toMatchObject({ status: 403 }); }
     await api.login('vivek');
     const list = await api.brands();
     const voltas = list.find((b) => b.brand === 'Voltas')!;
@@ -381,7 +380,7 @@ describe('mock API', () => {
     }
     expect((await api.brandSpecs('M-VL18')).some((x) => x.quote)).toBe(true);
     await expect(api.brandSpecs('nope')).rejects.toMatchObject({ status: 404 });
-    for (const who of ['rahul', 'navdeep']) {
+    for (const who of ['vivek_kam', 'navdeep']) {
       await api.login(who);
       const specs = await api.brandSpecs('M-VL18');
       const raw = JSON.stringify(specs);
@@ -418,8 +417,8 @@ describe('mock API', () => {
     await api.login('navdeep');
     await expect(api.decide('REQ-2611-024-M1', true, '')).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/Condenser: Wall thickness/) });
     expect((await api.decide('REQ-2611-024-M1', false, 'Fill condenser wall and the R32 charge owner')).status).toBe('RETURNED');
-    await api.login('ritika');
-    await api.saveSpec('REQ-2611-024-M1', { fields: { cdWall: '0.24', baseModel: 'M-CBU22K3S' }, tbd: { rfCharge: { owner: 'ritika', due: '2026-11-22' } } });
+    await api.login('satbir');
+    await api.saveSpec('REQ-2611-024-M1', { fields: { cdWall: '0.24', baseModel: 'M-CBU22K3S' }, tbd: { rfCharge: { owner: 'satbir', due: '2026-11-22' } } });
     await api.submitSpec('REQ-2611-024-M1');
     await api.login('navdeep');
     expect((await api.decide('REQ-2611-024-M1', true, '')).status).toBe('APPROVED');
@@ -427,7 +426,7 @@ describe('mock API', () => {
 
   it('keeps costing entries when R&D edits the change point and new part lists', async () => {
     const api = mk();
-    await api.login('ritika');
+    await api.login('satbir');
     const r = (await api.requests()).find((x) => x.id === 'REQ-2611-019-M1')!; // Godrej, RND, assigned to Ritika
     const parts = [...r.parts, { id: 'NEW1', pc: 'GD-XTR', desc: 'Extra badge', make: 'Label vendor', qty: 2 }];
     const out = await api.saveSpec(r.id, { parts, changes: [{ id: 'C1', label: 'Display', from: 'LED', to: 'Hidden LED' }] });
@@ -438,7 +437,7 @@ describe('mock API', () => {
 
   it('validates pictures', async () => {
     const api = mk();
-    await api.login('ritika');
+    await api.login('satbir');
     await expect(api.uploadPicture('REQ-2611-019-M1', 'idu', 'data:text/html;base64,PHNjcmlwdD4=')).rejects.toMatchObject({ status: 400 });
     await expect(api.uploadPicture('REQ-2611-019-M1', 'idu', 'data:image/png;base64,' + 'A'.repeat(800_000))).rejects.toMatchObject({ status: 413 });
     const ok = await api.uploadPicture('REQ-2611-019-M1', 'idu', 'data:image/png;base64,iVBORw0KGgo=');
@@ -466,7 +465,7 @@ describe('mock API', () => {
 
   it('sends no costing data to other roles from any GET', async () => {
     const api = mk();
-    for (const uid of ['rahul', 'ritika', 'navdeep']) {
+    for (const uid of ['vivek_kam', 'satbir', 'navdeep']) {
       await api.login(uid);
       const blob = JSON.stringify([await api.requests(), await api.models(), await api.parts()]);
       expect(blob, uid).not.toMatch(/"cost":|"price":|"cpFactor":|"iEva":/);
@@ -483,7 +482,7 @@ describe('mock API', () => {
       expect((await api.saveCostEntries(dk.id, { cpCost: { [cid]: null } })).changes[0].cost).toBeNull();
     }
     await expect(api.saveCostEntries(dk.id, { partPrice: { nope: 5 } })).rejects.toMatchObject({ status: 404 });
-    await api.login('ritika');
+    await api.login('satbir');
     await expect(api.saveCostEntries(dk.id, {})).rejects.toMatchObject({ status: 403 });
   });
 
@@ -507,9 +506,9 @@ describe('mock API', () => {
 describe('spec edit notifications', () => {
   it('tells the KAM and the R&D head about saved edits (one per request, updated on each save) and about the submit', async () => {
     const api = mk();
-    await api.login('ritika');
+    await api.login('satbir');
     const r = (await api.requests()).find((x) => x.id === 'REQ-2611-019-M1')!;
-    const kam = r.kam ?? 'rahul', head = r.lead!;
+    const kam = r.kam ?? 'vivek_kam', head = r.lead!;
     await api.saveSpec(r.id, { fields: { noise: '37' } });
     await api.saveSpec(r.id, { fields: { iseer: '4.4' } });
     for (const p of [kam, head]) {
@@ -521,7 +520,7 @@ describe('spec edit notifications', () => {
       expect(ns[0].key).toBe('iseer');
       expect(ns[0].body).not.toMatch(/₹|cost|price/i);
     }
-    await api.login('ritika');
+    await api.login('satbir');
     expect((await api.notifications()).some((n) => n.kind === 'edit')).toBe(false); // not to the editor
     await api.submitSpec(r.id);
     await api.login(kam);

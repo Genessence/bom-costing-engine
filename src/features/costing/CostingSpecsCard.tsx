@@ -11,7 +11,8 @@ import { specLabel } from '../../domain/engine';
 import { fmt } from '../../domain/format';
 import { IDU_LINES, ODU_LINES } from '../../domain/seed';
 import type { CostLine, PartSlot, Request } from '../../domain/types';
-import { useSession } from '../../state/session';
+import { useSession, useUser } from '../../state/session';
+import { canCost } from '../../domain/permissions';
 import { useUiState } from '../../state/uiMemory';
 import { useToast } from '../../state/toasts';
 
@@ -27,6 +28,8 @@ const DRIVES: Partial<Record<CsKey, (l: CostLine) => boolean>> = {
 
 export function CostingSpecsCard({ x, c }: { x: Request; c: Q }) {
   const { refresh } = useSession();
+  const user = useUser();
+  const mayAsk = canCost(user, x);
   const toast = useToast();
   const [edit, setEdit] = useState<CsKey | null>(null);
   const [val, setVal] = useState('');
@@ -97,7 +100,7 @@ export function CostingSpecsCard({ x, c }: { x: Request; c: Q }) {
                   </div>
                   <span className="cs2-drive num">{d != null ? fmt.inr(d) : ''}</span>
                   <span className="cs2-act">
-                    {edit !== r.k ? <button id={'cs-rq-' + r.k} className="btn sm ghost cs2-rq" onClick={() => { setEdit(r.k); setVal(''); }}>Request change<span className="sr-only"> from R&amp;D: {r.label}</span></button> : null}
+                    {edit !== r.k && mayAsk ? <button id={'cs-rq-' + r.k} className="btn sm ghost cs2-rq" onClick={() => { setEdit(r.k); setVal(''); }}>Request change<span className="sr-only"> from R&amp;D: {r.label}</span></button> : null}
                     <Link className="icon-btn" to={'/spec/' + x.id + '?cell=' + encodeURIComponent(r.source[0])} aria-label={'Open ' + specLabel(r.source[0]) + ' in the spec (read-only)'} title={'Built from ' + r.source.map(specLabel).join(', ') + ' (read-only)'}>↗</Link>
                   </span>
                 </li>

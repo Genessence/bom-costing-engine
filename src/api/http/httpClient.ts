@@ -59,6 +59,7 @@ export function createHttpClient(baseUrl: string): ApiClient {
     markFinal: (id, replace) => send('POST', `/api/costing/versions/${enc(id)}/final`, { replace: !!replace }),
     reopen: (id, input) => send('POST', `/api/requests/${enc(id)}/reopen`, input),
     allocate: (id, assignee) => send('PATCH', `/api/requests/${enc(id)}/allocate`, { assignee }),
+    allocateCosting: (id, coster) => send('PATCH', `/api/requests/${enc(id)}/costing-owner`, { coster }),
     saveSpec: (id, patch) => send('PUT', `/api/requests/${enc(id)}/spec`, patch),
     saveInternal: (id, fields) => send('PUT', `/api/requests/${enc(id)}/spec/internal`, { fields }),
     saveCostEntries: (id, e) => send('PUT', `/api/costing/${enc(id)}/entries`, e),

@@ -4,10 +4,10 @@ import { api } from '../../api';
 import { Avatar, BrandDot, busyLabel, Loaded, person, StatusPill } from '../../components/ui';
 import { specLabel, validateSpec } from '../../domain/engine';
 import { fmt } from '../../domain/format';
-import { canOpen, isHeadOf } from '../../domain/permissions';
+import { canCost, canOpen, isHeadOf, needsCostingOwner } from '../../domain/permissions';
 import { quoteOf, groupRequests, type RequestGroup } from '../../domain/requests';
 import { isChanged } from '../../domain/revisions';
-import { IDU_CHASSIS, ODU_CHASSIS, TEAMS } from '../../domain/seed';
+import { COSTING_TEAM, IDU_CHASSIS, ODU_CHASSIS, TEAMS } from '../../domain/seed';
 import type { CustomerRequest, Request } from '../../domain/types';
 import { downloadAttachment, sizeText } from '../../lib/files';
 import { AddModelsDrawer } from './AddModels';
@@ -238,14 +238,17 @@ function Detail({ x, multi }: { x: Request; multi: boolean }) {
       </div></div>
     ) : <div className="note">Spec submitted. Waiting for {person(x.lead).name} (R&amp;D head) to approve.</div>;
   } else if (['APPROVED', 'COSTING'].includes(x.status)) {
-    action = role === 'costing' ? (
-      <div className="panel"><div className="panel-b row-x"><div style={{ flex: 1 }}><b>Spec approved and locked</b>
-        <div className="small sub">Open the costing workbench. The base model's chassis cost is pulled automatically, then the change points, new parts and features are added.</div></div>
-        <button className="btn primary" onClick={() => nav('/costing/' + x.id)}>Open costing workbench</button></div></div>
-    ) : <div className="note">Spec approved. The costing team is pricing this model.</div>;
+    const own = canCost(u, x);
+    action = own ? (
+      <div className="panel"><div className="panel-b row-x"><div style={{ flex: 1 }}><b>{x.coster ? 'Spec approved and locked' : 'Spec approved: allocate it, or cost it yourself'}</b>
+        <div className="small sub">{x.coster ? 'Open the costing workbench. The base model\'s chassis cost is pulled automatically, then the change points, new parts and features are added.' : 'Allocate it to the costing team below. If you open the workbench and start costing, the model becomes yours.'}</div></div>
+        <button className={'btn ' + (x.coster ? 'primary' : '')} onClick={() => nav('/costing/' + x.id)}>Open costing workbench</button></div></div>
+    ) : role === 'costmgr' ? (
+      <div className="note">With {person(x.coster).name} for costing. You can follow it here and in the workbench (read-only), or reallocate it below.</div>
+    ) : <div className="note">Spec approved. {x.coster ? person(x.coster).name + ' (Costing) is pricing this model.' : 'Waiting for the Costing Manager to allocate it.'}</div>;
   } else if (x.status === 'COSTED') {
     const v = data.versions.filter((q) => q.req === x.id).slice(-1)[0];
-    action = role === 'costing' && v ? (
+    action = canCost(u, x) && v ? (
       <div className="panel"><div className="panel-b row-x"><div style={{ flex: 1 }}><b>Costed: {fmt.inr(v.total)} per set (v{v.v})</b>
         <div className="small sub">Review the customer sheet and send it from the system.</div></div>
         <button className="btn" onClick={() => nav('/costing/' + x.id)}>Re-open costing</button>
@@ -273,12 +276,14 @@ function Detail({ x, multi }: { x: Request; multi: boolean }) {
       <div className="grid g-main">
         <div className="grid" style={{ alignContent: 'start' }}>
           {action}
+          {role === 'costmgr' && ['APPROVED', 'COSTING', 'COSTED'].includes(x.status) ? <CostingOwnerPanel x={x} /> : null}
           <ReopenPanel x={x} />
           <div className="panel"><div className="panel-h"><h3>Request details</h3></div><div className="panel-b" style={{ overflowX: 'auto' }}><table className="tbl"><tbody>
             <tr><td className="muted">Customer / brand</td><td><BrandDot b={m.brand} /></td><td className="muted">Model code</td><td><b>{m.code}</b></td></tr>
             <tr><td className="muted">Chassis</td><td>{IDU_CHASSIS[x.spec.iduCh]?.label ?? x.spec.iduCh}<br />{ODU_CHASSIS[x.spec.oduCh]?.label ?? x.spec.oduCh}</td><td className="muted">Capacity</td><td>{x.spec.model || m.k} · {x.spec.ton} · {x.spec.star} · ISEER {x.spec.iseer || '—'}</td></tr>
             <tr><td className="muted">Received</td><td>{x.received}, {x.via}</td><td className="muted">Reply due</td><td>{x.due}</td></tr>
             <tr><td className="muted">R&amp;D head</td><td>{x.lead ? <><Avatar id={x.lead} size={22} /> {person(x.lead).name}<div className="small muted">{team?.name} team</div></> : 'Not routed'}</td><td className="muted">R&amp;D engineer</td><td>{x.assignee ? <><Avatar id={x.assignee} size={22} /> {person(x.assignee).name}</> : '—'}</td></tr>
+            {seesCosts(role) && (x.coster || needsCostingOwner(x)) ? <tr><td className="muted">Costing</td><td colSpan={3}>{x.coster ? <><Avatar id={x.coster} size={22} /> {person(x.coster).name}{x.coster === me ? <span className="chip" style={{ marginLeft: 6 }}>You</span> : null}</> : <span className="chip warn">Waiting for the Costing Manager to allocate</span>}</td></tr> : null}
             {seesCosts(role) ? (() => { const q = quoteOf(data.versions, x); return <tr><td className="muted">Total price <span className="chip warn">Costing only</span></td><td colSpan={3}>{q
               ? <><b className="num">{fmt.inr(q.total)}</b> per set · v{q.v}, {q.on}{q.final ? ' · customer approved' : ''}{q.earlier ? <span className="small muted"> (last quote for this model, from an earlier request)</span> : null} <Link className="small" to={'/costing/' + x.id}>Open costing</Link></>
               : <span className="muted small">Not costed yet</span>}</td></tr>; })() : null}
@@ -303,5 +308,40 @@ function Detail({ x, multi }: { x: Request; multi: boolean }) {
       </div>)}
       </div>
     </>
+  );
+}
+
+/** Costing Manager: allocate an approved model to someone in the costing team, reallocate it, or keep it. */
+function CostingOwnerPanel({ x }: { x: Request }) {
+  const u = useUser();
+  const { data, refresh } = useSession();
+  const toast = useToast();
+  const [pick, setPick] = useState(x.coster ?? COSTING_TEAM.find((id) => id !== u.id) ?? u.id);
+  const [busy, setBusy] = useState(false);
+  const load = (id: string) => data.requests.filter((q) => q.coster === id && ['APPROVED', 'COSTING', 'COSTED'].includes(q.status)).length;
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api.allocateCosting(x.id, pick);
+      await refresh('requests', 'audit');
+      toast(pick === u.id ? 'You are costing this model.' : 'Allocated to ' + person(pick).name + '. They have been notified.');
+    } catch (e) { toast((e as Error).message, true); await refresh('requests'); }
+    setBusy(false);
+  };
+  const name = 'coster-' + x.id;
+  return (
+    <div className="panel"><div className="panel-h"><h3 id={name + '-h'}>{x.coster ? 'Costing allocation' : 'Allocate for costing'}</h3>{x.coster ? <span className="chip">With {x.coster === u.id ? 'you' : person(x.coster).name}</span> : <span className="chip warn">Not allocated</span>}</div><div className="panel-b">
+      <div className="grid" style={{ gap: 8 }} role="radiogroup" aria-labelledby={name + '-h'}>
+        {COSTING_TEAM.map((id) => { const n = load(id); return (
+          <label key={id} className="role-card" style={{ gridTemplateColumns: 'auto 34px 1fr auto', cursor: 'pointer' }}>
+            <input type="radio" name={name} value={id} checked={pick === id} onChange={() => setPick(id)} />
+            <Avatar id={id} size={34} />
+            <span><b>{person(id).name}{id === u.id ? ' (keep it myself)' : ''}</b><div className="can">{person(id).title} · {n} open model{n === 1 ? '' : 's'}</div></span>
+            {x.coster === id ? <span className="chip mint">Current</span> : <span className="chip">{n < 2 ? 'Available' : 'Busy'}</span>}
+          </label>); })}
+      </div>
+      <div className="row-x" style={{ marginTop: 12 }}><span className="small sub">Only the person it is allocated to can price, save and send it. You keep seeing every model.</span><span className="spacer"></span>
+        <button className="btn primary" onClick={save} disabled={busy || pick === x.coster}>{busyLabel(busy, x.coster ? 'Reallocate' : pick === u.id ? 'Keep it' : 'Allocate', 'Saving')}</button></div>
+    </div></div>
   );
 }

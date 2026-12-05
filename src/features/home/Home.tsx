@@ -4,7 +4,9 @@ import { Avatar, BrandDot, Loaded, person, StatusPill } from '../../components/u
 import { LineChart } from '../../components/charts/LineChart';
 import { quoteModel } from '../../domain/engine';
 import { fmt } from '../../domain/format';
-import { queueFor, queueForGroup } from '../../domain/permissions';
+import { can, isCosting, needsCostingOwner, queueFor, queueForGroup } from '../../domain/permissions';
+import { COSTING_TEAM } from '../../domain/seed';
+import type { Request } from '../../domain/types';
 import { COLORS, COMMODITIES, MODELS } from '../../domain/seed';
 import type { RoleId, Status } from '../../domain/types';
 import { useSession, useUser } from '../../state/session';
@@ -16,7 +18,8 @@ const GREET: Record<RoleId, string> = {
   kam: 'Requests you logged and what has gone back to brands.',
   lead: 'Allocate new requests and clear specs waiting for your approval.',
   rnd: 'Spec sheets assigned to you.',
-  costing: 'Approved specs ready for costing, and commodity moves that change your quotes.',
+  costmgr: 'Approved specs to allocate to the costing team, the team\'s workload, and the models you keep yourself.',
+  costing: 'Models the Costing Manager allocated to you, and commodity moves that change your quotes.',
   admin: 'Users, access and the audit trail.',
 };
 const STAGES: [string, Status[]][] = [['Logged', ['NEW']], ['With R&D', ['AWAITING', 'ALLOCATED', 'RND', 'RETURNED', 'REOPENED']], ['Awaiting approval', ['SUBMITTED']], ['Approved', ['APPROVED']], ['Costing', ['COSTING']], ['Ready to send', ['COSTED']], ['Sent', ['SENT']]];
@@ -28,7 +31,7 @@ export function Home() {
   const nav = useNavigate();
   const [drawer, setDrawer] = useState(false);
   const state = useLoad(() => refresh('requests', 'groups', 'audit'), []);
-  const canLog = ['kam', 'costing', 'lead'].includes(u.role);
+  const canLog = can(u.role, 'request:create');
 
   return (
     <Loaded state={state} text="Loading your workspace">{() => {
@@ -39,7 +42,7 @@ export function Home() {
       const mineG = empty.filter((g) => queueForGroup(u, g));
       const stageOf = (st: Status[]) => reqs.filter((x) => st.includes(x.status)).length + empty.filter((g) => st.includes(g.status === 'AWAITING' ? 'AWAITING' : 'NEW')).length;
       const cu = COMMODITIES.find((c) => c.code === 'CU')!;
-      const rows = u.role === 'costing'
+      const rows = isCosting(u.role)
         ? MODELS.map((m) => { const c = quoteModel(m, ctx); return { m, total: c.total, cuShare: c.byMat.CU / c.material }; }).sort((a, b) => b.cuShare - a.cuShare)
         : [];
       return (
@@ -74,7 +77,7 @@ export function Home() {
                       {mine.map((x) => { const m = model(x.model); return (
                         <tr key={x.id} className="click" tabIndex={0} onClick={() => nav('/requests/' + x.id)} onKeyDown={(e) => { if (e.key === 'Enter') nav('/requests/' + x.id); }}>
                           <td style={{ width: 120 }}><b className="num">{x.id}</b></td>
-                          <td>{m.name}<div className="small muted">{x.via}</div></td>
+                          <td>{m.name}<div className="small muted">{u.role === 'costmgr' && !x.coster ? 'Allocate to the costing team, or keep it' : x.via}</div></td>
                           <td><StatusPill s={x.status} /></td>
                           <td className="r small muted">Due {x.due}</td>
                         </tr>); })}
@@ -82,7 +85,8 @@ export function Home() {
                   ) : <div className="empty">Nothing waiting on you. New requests appear here as soon as they are logged.</div>}
                 </div>
               </div>
-              {u.role === 'costing' ? (
+              {u.role === 'costmgr' ? <CostingWorkload reqs={reqs} /> : null}
+              {isCosting(u.role) ? (
                 <div className="panel">
                   <div className="panel-h"><h3>Copper exposure by model</h3><span className="chip">{mode === 'aicm' ? 'AICM, Q3 avg' : 'Manual rates'}</span></div>
                   <div className="panel-b">
@@ -121,5 +125,29 @@ export function Home() {
         </>
       );
     }}</Loaded>
+  );
+}
+
+/** Costing Manager: who in the costing team holds what (open models only), and what is still to allocate. */
+function CostingWorkload({ reqs }: { reqs: Request[] }) {
+  const nav = useNavigate();
+  const open = reqs.filter((r) => ['APPROVED', 'COSTING', 'COSTED'].includes(r.status));
+  const toAllocate = open.filter(needsCostingOwner).length;
+  const of = (id: string, st: Status) => open.filter((r) => r.coster === id && r.status === st).length;
+  return (
+    <div className="panel">
+      <div className="panel-h"><h3>Costing team workload</h3><span className={'chip ' + (toAllocate ? 'warn' : 'mint')}>{toAllocate} to allocate</span></div>
+      <div className="panel-b" style={{ overflowX: 'auto' }}>
+        <table className="tbl"><thead><tr><th>Person</th><th className="r">Not started</th><th className="r">Costing</th><th className="r">Ready to send</th><th className="r">Sent</th></tr></thead><tbody>
+          {COSTING_TEAM.map((id) => (
+            <tr key={id} className="click" tabIndex={0} onClick={() => nav('/requests?coster=' + id)} onKeyDown={(e) => { if (e.key === 'Enter') nav('/requests?coster=' + id); }}>
+              <td><Avatar id={id} size={22} /> {person(id).name}<div className="small muted">{person(id).title}</div></td>
+              <td className="r num">{of(id, 'APPROVED')}</td><td className="r num">{of(id, 'COSTING')}</td><td className="r num">{of(id, 'COSTED')}</td>
+              <td className="r num muted">{reqs.filter((r) => r.coster === id && r.status === 'SENT').length}</td>
+            </tr>))}
+        </tbody></table>
+        <p className="small sub" style={{ margin: '8px 0 0' }}>You see every request. Models allocated to someone else are read-only for you; reallocate one from its request page to take it over.</p>
+      </div>
+    </div>
   );
 }

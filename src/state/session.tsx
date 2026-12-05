@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, type AdjustmentState, type CommodityState, type MdmState } from '../api';
 import { nextQuarter, pricePeriods, rulesFor } from '../domain/adjust';
-import { can } from '../domain/permissions';
+import { can, isCosting } from '../domain/permissions';
 import { snapshotFrom } from '../domain/engine';
 import type { CpPrice } from '../domain/cpLibrary';
 import { quartersOf, ratesFor, type PrLine } from '../domain/pr';
@@ -116,7 +116,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (uid: string) => {
     const r = await api.login(uid);
-    const costing = r.user.role === 'costing';
+    const costing = isCosting(r.user.role);
     const first: (keyof Data)[] = ['requests', 'groups', 'catalog', 'audit', 'parts', 'notifs'];
     if (costing) first.push('versions', 'com', 'scenarios', 'features', 'cpLib', 'prLines', 'adj');
     if (can(r.user.role, 'mdm:read')) first.push('mdm');

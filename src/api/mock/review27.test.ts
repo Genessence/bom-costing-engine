@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { createMockClient } from './mockClient';
 import { freshDB } from './db';
 import { CRITERION_KEYS, labelOf, optionsFor, valueId } from '../../domain/criteria';
-import { COSTING_TEAM, emailOf, FEATURE_PRICES, MODELS } from '../../domain/seed';
+import { COSTING_MANAGERS, emailOf, FEATURE_PRICES, MODELS } from '../../domain/seed';
 import { scoreModels } from '../../domain/similar';
 
 import { prefillSpec } from '../../domain/prefill';
@@ -45,9 +45,9 @@ describe('criteria master data', () => {
 
   it('Costing and Admin edit, R&D views, the KAM cannot open it; every change is audit-logged', async () => {
     const api = mk();
-    await api.login('rahul');
+    await api.login('vivek_kam');
     await expect(api.mdm()).rejects.toMatchObject({ status: 403 });
-    await api.login('ritika');
+    await api.login('satbir');
     expect((await api.mdm()).lists.map((l) => l.key)).toEqual(CRITERION_KEYS);
     await expect(api.saveMdmValue('capacity', { label: '30K', meta: '2.5 TR' })).rejects.toMatchObject({ status: 403 });
     await api.login('admin');
@@ -76,7 +76,7 @@ describe('criteria master data', () => {
     await expect(api.deleteMdmValue('oduCh', a20)).rejects.toMatchObject({ status: 409 });
     // Re-saving that record's criteria keeps the inactive value; a new model can't pick it.
     expect((await api.saveModelCriteria('M-GD12', gd.criteria)).criteria.oduCh).toBe(a20);
-    await api.login('ritika');
+    await api.login('satbir');
     await expect(api.addModels('REQ-2611-026', [{ criteria: { oduCh: a20 } }])).rejects.toMatchObject({ status: 400 });
     await expect(api.addModels('REQ-2611-026', [{ criteria: { oduCh: 'oduCh:A99' } }])).rejects.toMatchObject({ status: 400 }); // not in the list
     await api.login('vivek');
@@ -88,7 +88,7 @@ describe('criteria master data', () => {
 
   it('criteria on an added model fill its spec (tonnage, star, chassis, compressor and motor part codes)', async () => {
     const api = mk();
-    await api.login('ritika');
+    await api.login('satbir');
     const [r] = await api.addModels('REQ-2611-026', [{ criteria: {
       capacity: valueId('capacity', '18K'), star: valueId('star', '5'), type: valueId('type', 'Split'), tech: valueId('tech', 'Inverter'),
       iduCh: valueId('iduCh', 'i2'), oduCh: valueId('oduCh', 'A24'), compressor: valueId('compressor', 'KSN108D49UFZ31'),
@@ -102,7 +102,7 @@ describe('criteria master data', () => {
 describe('find similar existing model', () => {
   it('scores every model with a BOM and returns the expected top matches for two seeded criteria sets', async () => {
     const api = mk();
-    await api.login('ritika');
+    await api.login('satbir');
     expect(await api.similarModels({})).toEqual([]); // criteria are optional; nothing to score without one
     // Set 1: 18K, 5-star. Full matches first, the most recently costed leading; then the best partial match.
     const a = await api.similarModels({ capacity: valueId('capacity', '18K'), star: valueId('star', '5') });
@@ -115,7 +115,7 @@ describe('find similar existing model', () => {
     expect(b[0].ticks).toEqual({ capacity: true, iduCh: false, oduCh: true, compressor: true });
     // No prices for R&D (nor the KAM); Costing sees the last quote.
     expect(JSON.stringify(a)).not.toMatch(/lastQuote|total/);
-    await api.login('rahul');
+    await api.login('vivek_kam');
     expect(JSON.stringify(await api.similarModels({ capacity: valueId('capacity', '18K') }))).not.toMatch(/lastQuote|total/);
     await api.login('vivek');
     const c = await api.similarModels({ capacity: valueId('capacity', '18K'), star: valueId('star', '5') });
@@ -135,7 +135,7 @@ describe('find similar existing model', () => {
 
   it('each ticked match becomes a new model with that match as its reference', async () => {
     const api = mk();
-    await api.login('ritika');
+    await api.login('satbir');
     const made = await api.addModels('REQ-2611-026', [{ criteria: {}, ref: 'M-DK18' }, { criteria: {}, ref: 'M-CBU18K5S' }]);
     expect(made.map((r) => r.spec.baseModel)).toEqual(['M-DK18', 'M-CBU18K5S']);
     expect(new Set(made.map((r) => r.model)).size).toBe(2);
@@ -145,7 +145,7 @@ describe('find similar existing model', () => {
 describe('reference model optional, prefill from a reference', () => {
   it('a brand-new model with no reference can be submitted, approved and costed (from the chassis BOM)', async () => {
     const api = mk();
-    await api.login('ritika');
+    await api.login('satbir');
     const [r] = await api.addModels('REQ-2611-026', [{ criteria: { capacity: valueId('capacity', '18K') } }]);
     expect(r.spec.baseModel).toBe('');
     const filled = await fillLike(api, r.id, 'M-DK18');
@@ -163,7 +163,7 @@ describe('reference model optional, prefill from a reference', () => {
 
   it('prefill copies values, marks them "From reference", and does not overwrite without confirmation', async () => {
     const api = mk();
-    await api.login('ritika');
+    await api.login('satbir');
     const [r] = await api.addModels('REQ-2611-026', [{ criteria: {}, ref: 'M-DK18' }]);
     await api.saveSpec(r.id, { fields: { iseer: '9.9' } }); // the engineer's own value
     const ref = await api.referenceSpec('M-DK18');
@@ -203,13 +203,13 @@ describe('Costing cannot edit specs', () => {
   it('every spec write from a non-R&D role is a 403; R&D saves regenerate the Costing Specifications', async () => {
     const api = mk();
     const id = 'REQ-2611-019-M1'; // at RND, Ritika's
-    for (const who of ['vivek', 'rahul', 'navdeep', 'admin']) {
+    for (const who of ['vivek', 'vivek_kam', 'navdeep', 'admin']) {
       await api.login(who);
       await expect(api.saveSpec(id, { fields: { iseer: '4.4' } })).rejects.toMatchObject({ status: 403 });
       await expect(api.saveInternal(id, { iEva: 'x' })).rejects.toMatchObject({ status: 403 });
       await expect(api.submitSpec(id)).rejects.toMatchObject({ status: 403 });
     }
-    await api.login('ritika');
+    await api.login('satbir');
     const r = await api.saveSpec(id, { fields: { evWall: '0.28' } });
     expect(r.status).toBe('RND');
     await api.login('vivek');
@@ -232,7 +232,7 @@ describe('Costing cannot edit specs', () => {
   it('"Request change from R&D" pins a remark to the cell, notifies the engineer and head, and shows in What changed', async () => {
     const api = mk();
     const id = 'REQ-2611-019-M1';
-    await api.login('ritika');
+    await api.login('satbir');
     await expect(api.requestSpecChange(id, { key: 'evWall', text: 'x' })).rejects.toMatchObject({ status: 403 });
     await api.login('vivek');
     await expect(api.requestSpecChange(id, { key: 'iEva', text: 'x' })).rejects.toMatchObject({ status: 400 }); // internal rows aren't R&D cells
@@ -241,7 +241,7 @@ describe('Costing cannot edit specs', () => {
     const m = r.remarks[r.remarks.length - 1];
     expect(m).toMatchObject({ key: 'evWall', change: true, who: 'vivek' });
     expect(m.priv).toBeUndefined();
-    for (const who of ['ritika', 'navdeep']) {
+    for (const who of ['satbir', 'navdeep']) {
       await api.login(who);
       const n = (await api.notifications()).find((x) => x.kind === 'change')!;
       expect(n).toMatchObject({ rm: id, key: 'evWall' });
@@ -267,20 +267,21 @@ describe('spec-change email to Costing', () => {
   it('Costing gets an email on every R&D submit, listing the changed fields from → to with model and revision; the KAM email stays', async () => {
     const api = mk();
     const id = 'REQ-2611-019-M1';
-    await api.login('ritika');
+    await api.login('satbir');
     const r0 = (await api.requests()).find((x) => x.id === id)!;
     const n0 = r0.revisions.length;
     await api.submitSpec(id);
     await api.login('navdeep');
     await api.decide(id, false, 'Recheck the condenser');
-    await api.login('ritika');
+    await api.login('satbir');
     await api.saveSpec(id, { fields: { cdRows: '3', iseer: '4.7' } });
     await api.submitSpec(id);
     await api.login('vivek');
     const mails = (await api.outbox()).filter((m) => m.rm === id && m.kind === 'spec-change');
     expect(mails).toHaveLength(2);
     const last = mails[0];
-    expect(last.to).toEqual(COSTING_TEAM.map(emailOf));
+    // Not allocated for costing yet: it goes to the Costing Manager.
+    expect(last.to).toEqual(COSTING_MANAGERS.map(emailOf));
     expect(last.subject).toMatch(new RegExp('Rev ' + (n0 + 2) + ' changed, 2 fields'));
     expect(last.body).toMatch(/Model: /);
     expect(last.body).toMatch(new RegExp('Revision: Rev ' + (n0 + 2)));
@@ -318,7 +319,7 @@ describe('activity', () => {
 
   it('the KAM and R&D get activity without prices, costing versions or Costing-only remarks', async () => {
     const api = mk();
-    for (const who of ['rahul', 'ritika', 'navdeep']) {
+    for (const who of ['vivek_kam', 'satbir', 'navdeep']) {
       await api.login(who);
       const list = await api.activity();
       const raw = JSON.stringify(list);
@@ -332,7 +333,7 @@ describe('activity', () => {
 
   it('every role sees "Shared with customer" on the request without prices or addresses', async () => {
     const api = mk();
-    await api.login('rahul');
+    await api.login('vivek_kam');
     const r = (await api.requests()).find((x) => x.id === 'REQ-2611-014-M1')!;
     expect(r.shared?.map((s) => s.v)).toEqual([1, 2, 3]);
     expect(r.shared!.every((s) => s.to === 'Customer')).toBe(true);
@@ -352,7 +353,7 @@ describe('total price on the request', () => {
   });
   it('versions (and so totals) never reach the KAM or R&D', async () => {
     const api = mk();
-    for (const who of ['rahul', 'ritika', 'navdeep']) {
+    for (const who of ['vivek_kam', 'satbir', 'navdeep']) {
       await api.login(who);
       await expect(api.versions()).rejects.toMatchObject({ status: 403 });
     }
@@ -361,7 +362,7 @@ describe('total price on the request', () => {
 
 /** A brand-new model with a new part (not in purchase history) and a known part, approved and at COSTING. */
 async function newModelAtCosting(api: ReturnType<typeof mk>) {
-  await api.login('ritika');
+  await api.login('satbir');
   const [r] = await api.addModels('REQ-2611-026', [{ criteria: {}, ref: 'M-DK18' }]);
   await fillLike(api, r.id, 'M-DK18');
   await api.saveSpec(r.id, { parts: [
@@ -405,7 +406,7 @@ describe('new-part pricing', () => {
     const r = await api.saveCostEntries(id, { partPrice: { 'NP-A': 650 } });
     expect(r.parts.find((p) => p.id === 'NP-A')).toMatchObject({ price: 650, priceBy: 'vivek' });
     expect(r.parts.find((p) => p.id === 'NP-A')!.priceAt).toMatch(/^\d{4}-/);
-    await api.login('ritika');
+    await api.login('satbir');
     const seen = (await api.requests()).find((x) => x.id === id)!.parts.find((p) => p.id === 'NP-A')!;
     expect(seen).not.toHaveProperty('price');
     expect(seen).not.toHaveProperty('priceBy');
@@ -456,7 +457,7 @@ describe('critical components and price adjustments', () => {
 
   it('Costing adds a compressor +4% Jan–Mar adjustment; impact = models × per set × forecast volume; versions freeze period and adjustments', async () => {
     const api = mk();
-    await api.login('ritika');
+    await api.login('satbir');
     await expect(api.adjustments()).rejects.toMatchObject({ status: 403 });
     await expect(api.saveAdjustment({ component: 'CC-CP', dir: 'up', unit: 'pct', amount: 4, from: '2027-01', to: '2027-03', reason: 'GMCC increase' })).rejects.toMatchObject({ status: 403 });
     await api.login('vivek');
@@ -482,7 +483,7 @@ describe('critical components and price adjustments', () => {
     await api.cancelAdjustment(a.id);
     expect((await api.adjustments()).list.find((x) => x.id === a.id)!.cancelled?.by).toBe('vivek');
     expect((await api.audit()).some((e) => e.costing && /Price adjustment Compressor/.test(e.a))).toBe(true);
-    await api.login('rahul');
+    await api.login('vivek_kam');
     expect((await api.audit()).some((e) => /adjustment/i.test(e.a))).toBe(false);
   });
 
@@ -496,7 +497,7 @@ describe('critical components and price adjustments', () => {
     await expect(api.removeCritical(eev.id)).rejects.toMatchObject({ status: 409 });
     st = await api.removeCritical('CC-CTL');
     expect(st.critical.map((c) => c.id)).not.toContain('CC-CTL');
-    await api.login('ritika');
+    await api.login('satbir');
     await expect(api.saveCritical({ label: 'X', slots: ['svc'] })).rejects.toMatchObject({ status: 403 });
   });
 });
@@ -504,7 +505,7 @@ describe('critical components and price adjustments', () => {
 describe('versions shared with the customer, customer-approved final', () => {
   it('only one "Customer approved" version per model; marking another asks to replace it; it shows for every role', async () => {
     const api = mk();
-    await api.login('rahul');
+    await api.login('vivek_kam');
     await expect(api.markFinal('VER-1002')).rejects.toMatchObject({ status: 403 });
     await api.login('vivek');
     const vs = (await api.versions()).filter((v) => v.model === 'M-DK18').sort((a, b) => a.v - b.v);
@@ -518,7 +519,7 @@ describe('versions shared with the customer, customer-approved final', () => {
     const draft = await saveAtServerTotal(api, 'REQ-2611-017-M1');
     await expect(api.markFinal(draft.id)).rejects.toMatchObject({ status: 409 });
     // Every role sees the final on the request and in the activity log, without prices.
-    await api.login('rahul');
+    await api.login('vivek_kam');
     const r = (await api.requests()).find((x) => x.id === 'REQ-2611-014-M1')!;
     expect(r.final).toMatchObject({ v: 2 });
     const act = await api.activity({ model: 'M-DK18', kinds: ['final'] });
@@ -531,14 +532,14 @@ describe('reopen for customer changes', () => {
   const mailPdf = { name: 'Customer mail.pdf', type: 'application/pdf', dataUrl: 'data:application/pdf;base64,' + btoa('%PDF-1.4 target 30500') };
   it('allowed for R&D (engineer or head) and Costing, 403 for the KAM; target cost redacted for the KAM and R&D', async () => {
     const api = mk();
-    const id = 'REQ-2611-014-M1'; // SENT, shared, Ritika's, Navdeep's
-    await api.login('rahul');
+    const id = 'REQ-2611-014-M1'; // SENT, shared, Satbir's, Navdeep's, costed by Vivek (Costing Manager)
+    await api.login('vivek_kam');
     await expect(api.reopen(id, { reason: 'spec', notes: 'x' })).rejects.toMatchObject({ status: 403 });
-    await api.login('arjun'); // R&D but not on this model
+    await api.login('saurabh'); // Costing, but not allocated this model: it does not exist for him
+    await expect(api.reopen(id, { reason: 'spec', notes: 'x' })).rejects.toMatchObject({ status: 404 });
+    await api.login('mahender'); // another team's head
     await expect(api.reopen(id, { reason: 'spec', notes: 'x' })).rejects.toMatchObject({ status: 403 });
-    await api.login('mahendra'); // another team's head
-    await expect(api.reopen(id, { reason: 'spec', notes: 'x' })).rejects.toMatchObject({ status: 403 });
-    await api.login('ritika');
+    await api.login('satbir');
     await expect(api.reopen(id, { reason: 'cost', notes: '', targetCost: 30000 })).rejects.toMatchObject({ status: 403 }); // target cost is Costing's
     const fresh = await newModelAtCosting(api); // a new model never shared with the customer
     await expect(api.reopen(fresh, { reason: 'spec', notes: 'x' })).rejects.toMatchObject({ status: 409 });
@@ -547,7 +548,7 @@ describe('reopen for customer changes', () => {
     expect(r.status).toBe('REOPENED');
     expect(r.reopens![0]).toMatchObject({ reason: 'cost', targetCost: 30500, fromStatus: 'SENT', by: 'vivek' });
     const fileId = r.reopens![0].attachment!.id;
-    for (const who of ['rahul', 'ritika', 'navdeep']) {
+    for (const who of ['vivek_kam', 'satbir', 'navdeep']) {
       await api.login(who);
       const seen = (await api.requests()).find((x) => x.id === id)!;
       expect(seen.status).toBe('REOPENED'); // they see that it happened
@@ -559,8 +560,13 @@ describe('reopen for customer changes', () => {
       await expect(api.file(fileId)).rejects.toMatchObject({ status: 403 });
       expect((await api.notifications()).some((n) => n.kind === 'reopen' && n.rm === id)).toBe(true);
     }
-    await api.login('pooja');
-    expect((await api.notifications()).some((n) => n.kind === 'reopen' && n.rm === id)).toBe(true);
+    // A Costing Team member not on the model hears nothing and cannot open the mail.
+    await api.login('saurabh');
+    expect((await api.notifications()).some((n) => n.rm === id)).toBe(false);
+    await expect(api.file(fileId)).rejects.toMatchObject({ status: 403 });
+    expect((await api.activity({ model: 'M-DK18', kinds: ['reopen'] }))).toHaveLength(0);
+    // Vivek, the Costing Manager it is allocated to, sees it all.
+    await api.login('vivek');
     expect((await api.file(fileId)).meta.name).toBe('Customer mail.pdf');
     expect((await api.activity({ model: 'M-DK18', kinds: ['reopen'] }))[0].detail).toMatch(/Target ₹30,500/);
   });
@@ -572,7 +578,7 @@ describe('reopen for customer changes', () => {
     const before = (await api.versions()).filter((v) => v.model === 'M-DK18').map((v) => JSON.stringify(v));
     await api.login('navdeep');
     expect((await api.reopen(id, { reason: 'spec', notes: 'Customer wants a 4-way valve', attachment: mailPdf })).status).toBe('REOPENED');
-    await api.login('ritika');
+    await api.login('satbir');
     const att = (await api.requests()).find((x) => x.id === id)!.reopens![0].attachment!;
     expect((await api.file(att.id)).meta.name).toBe('Customer mail.pdf'); // no target cost on this one: R&D can open it
     await api.saveSpec(id, { fields: { noise: '38' } });
@@ -602,13 +608,13 @@ describe('redaction covers every new endpoint', () => {
     await api.saveAdjustment({ component: 'CC-CP', dir: 'up', unit: 'pct', amount: 4, from: '2027-01', to: '2027-03', reason: 'GMCC increase' });
     await api.reopen('REQ-2611-014-M1', { reason: 'cost', notes: 'Target ₹30,500 per set', targetCost: 30500 });
     const internal = INTERNAL_KEYS.filter((k) => k !== 'iseer');
-    for (const who of ['rahul', 'ritika', 'navdeep']) {
+    for (const who of ['vivek_kam', 'satbir', 'navdeep']) {
       await api.login(who);
       const blobs: unknown[] = [
         await api.activity(), await api.customerRequests(), await api.requests(),
         await api.similarModels({ capacity: valueId('capacity', '18K') }), await api.referenceSpec('M-DK18'), (await api.models()).models,
       ];
-      if (who !== 'rahul') blobs.push(await api.mdm());
+      if (who !== 'vivek_kam') blobs.push(await api.mdm());
       const raw = JSON.stringify(blobs);
       expect(raw, who).not.toMatch(/₹|30,?500|lastQuote|targetCost|"total"|"price"|priceBy|"lpp"/);
       internal.forEach((k) => expect(raw.includes('"' + k + '"'), who + ' ' + k).toBe(false));
@@ -624,13 +630,13 @@ describe('final click-through (27 Nov review, steps 1–8)', () => {
   it('runs end to end', async () => {
     const api = mk();
     // 1. The KAM logs a request with an attachment and a head.
-    await api.login('rahul');
+    await api.login('vivek_kam');
     const g = await api.createRequest({ brand: 'Voltas', summary: 'FY27 18K 5-star range', head: 'navdeep', due: '2026-12-15', priority: 'High', attachment: { name: 'Voltas FY27.pdf', type: 'application/pdf', dataUrl: 'data:application/pdf;base64,' + btoa('%PDF-1.4 x') } });
     // 2. The head allocates it to an engineer.
     await api.login('navdeep');
-    expect((await api.allocateRequest(g.id, 'ritika')).status).toBe('AWAITING');
+    expect((await api.allocateRequest(g.id, 'satbir')).status).toBe('AWAITING');
     // 3. Criteria → similar models → select 2 → prefill one → one brand-new model with no reference → submit.
-    await api.login('ritika');
+    await api.login('satbir');
     const crit = { capacity: valueId('capacity', '18K'), star: valueId('star', '5') };
     const hits = await api.similarModels(crit);
     const [m1, m2, m3] = await api.addModels(g.id, [{ criteria: crit, ref: hits[0].id }, { criteria: crit, ref: hits[1].id }, { criteria: crit }]);
@@ -662,7 +668,7 @@ describe('final click-through (27 Nov review, steps 1–8)', () => {
     // 6. Costing reopens it with a target cost.
     expect((await api.reopen(m1.id, { reason: 'cost', notes: 'Customer asks for a cheaper option', targetCost: 29900 })).status).toBe('REOPENED');
     // 7. R&D revises, the head approves, Costing saves the new version and marks it final.
-    await api.login('ritika');
+    await api.login('satbir');
     await api.saveSpec(m1.id, { fields: { noise: '39' } });
     await api.submitSpec(m1.id);
     await api.login('navdeep');
@@ -678,7 +684,7 @@ describe('final click-through (27 Nov review, steps 1–8)', () => {
     const asCosting = await api.activity({ model: m1.model });
     ['revision', 'approval', 'costing', 'share', 'reopen', 'final', 'remark'].forEach((k) => expect(asCosting.some((e) => e.kind === k), k).toBe(true));
     expect(JSON.stringify(asCosting)).toMatch(/29,900/);
-    await api.login('rahul');
+    await api.login('vivek_kam');
     const asKam = await api.activity({ model: m1.model });
     expect(asKam.some((e) => e.kind === 'final') && asKam.some((e) => e.kind === 'share') && asKam.some((e) => e.kind === 'reopen')).toBe(true);
     expect(JSON.stringify(asKam)).not.toMatch(/₹|29,?900/);
@@ -692,22 +698,22 @@ describe('security review fixes', () => {
   const noMoney = /"cost"|"price"|priceBy|priceAt/;
   it('model criteria saves come back redacted; R&D retags only its own custom models', async () => {
     const api = mk();
-    await api.login('ritika');
+    await api.login('satbir');
     await expect(api.saveModelCriteria('M-DK18', {})).rejects.toMatchObject({ status: 403 }); // seeded model
     await api.login('vivek');
     expect(JSON.stringify(await api.saveModelCriteria('M-DK18', MODELS.find((m) => m.id === 'M-DK18')!.criteria ?? {}))).toMatch(/"cost"/);
     const id = await newModelAtCosting(api);
     const model = (await api.requests()).find((x) => x.id === id)!.model;
-    await api.login('ritika');
+    await api.login('satbir');
     const m = await api.saveModelCriteria(model, { capacity: valueId('capacity', '18K') });
     expect(JSON.stringify(m)).not.toMatch(noMoney);
-    await api.login('nikhil');
+    await api.login('mahender'); // not this request's head
     await expect(api.saveModelCriteria(model, {})).rejects.toMatchObject({ status: 403 });
   });
 
   it('Costing reopen notes, the request channel and a Costing-attached mail never reach the KAM or R&D', async () => {
     const api = mk();
-    await api.login('rahul');
+    await api.login('vivek_kam');
     await expect(api.createRequest({ brand: 'Voltas', summary: 'FY27 range', via: 'Call, target ₹21,500 per set', head: 'navdeep', due: '2026-12-15', priority: 'High' })).rejects.toMatchObject({ status: 400 });
     const g = await api.createRequest({ brand: 'Voltas', summary: 'FY27 range for 18K units, the customer is aiming for 21,500 per set', head: 'navdeep', due: '2026-12-15', priority: 'High' });
     await api.login('navdeep');
@@ -717,7 +723,7 @@ describe('security review fixes', () => {
     const mail = { name: 'mail.pdf', type: 'application/pdf', dataUrl: 'data:application/pdf;base64,' + btoa('%PDF-1.4 price') };
     const r = await api.reopen('REQ-2611-014-M1', { reason: 'cost', notes: 'Customer price 21,500 is too high', attachment: mail });
     const fid = r.reopens![0].attachment!.id;
-    for (const who of ['rahul', 'ritika']) {
+    for (const who of ['vivek_kam', 'satbir']) {
       await api.login(who);
       const seen = (await api.requests()).find((x) => x.id === 'REQ-2611-014-M1')!;
       expect(JSON.stringify(seen), who).not.toMatch(/21,?500/);
@@ -761,7 +767,7 @@ describe('quality review fixes', () => {
 
   it('adding models is all-or-nothing: a bad item leaves no orphan model', async () => {
     const api = mk();
-    await api.login('ritika');
+    await api.login('satbir');
     await expect(api.addModels('REQ-2611-026', [{ code: 'X1', criteria: {} }, { code: 'bad#', criteria: {} }])).rejects.toMatchObject({ status: 400 });
     expect((await api.models()).models.some((m) => m.code === 'X1')).toBe(false);
     expect((await api.addModels('REQ-2611-026', [{ code: 'X1', criteria: {} }]))[0].status).toBe('RND');
@@ -782,7 +788,7 @@ describe('quality review fixes (2)', () => {
 
   it("a model's Activity includes its customer request's logged / allocated / models-added events", async () => {
     const api = mk();
-    await api.login('ritika');
+    await api.login('satbir');
     const [m] = await api.addModels('REQ-2611-026', [{ criteria: {} }]);
     const list = await api.activity({ model: m.model, group: 'REQ-2611-026' });
     expect(list.some((e) => e.kind === 'models')).toBe(true);

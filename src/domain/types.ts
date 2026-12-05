@@ -7,10 +7,10 @@ export type CommodityCode = MatCode | 'FX';
 export type WeightCode = 'CU' | 'AL' | 'ST' | 'PL' | 'RF';
 export type RateMode = 'aicm' | 'manual';
 export type PriceMode = 'lpp' | 'avg';
-export type RoleId = 'kam' | 'lead' | 'rnd' | 'costing' | 'admin';
+export type RoleId = 'kam' | 'lead' | 'rnd' | 'costmgr' | 'costing' | 'admin';
 export type ModuleId =
   | 'home' | 'requests' | 'spec' | 'models' | 'costing' | 'commodities' | 'simulation'
-  | 'bom' | 'history' | 'library' | 'admin' | 'brands' | 'outbox' | 'mdm' | 'activity';
+  | 'bom' | 'bomMaster' | 'history' | 'library' | 'admin' | 'brands' | 'outbox' | 'mdm' | 'activity';
 
 export type CommodityStructure = 'lme' | 'fx' | 'domestic' | 'polymer' | 'import' | 'flat';
 
@@ -273,6 +273,9 @@ export interface SeedRequest {
   /** The R&D head the KAM routed the request to. Only this head can allocate and approve its models. */
   lead: string | null;
   assignee: string | null;
+  /** Who in Costing the Costing Manager allocated this model to (may be the manager). Unset until allocated.
+   *  A Costing Team member sees and works only on the models allocated to them. */
+  coster?: string | null;
   via: string;
   note: string;
 }
