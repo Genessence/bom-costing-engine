@@ -45,7 +45,7 @@ src/
 
 | Route | Screen | Roles |
 |---|---|---|
-| `/login` | Role picker (5 main users + 4 extra) | all |
+| `/login` | Role picker (Amber's 8 logins) | all |
 | `/home` | Command centre: pipeline, "needs your action", copper exposure (costing only), copper quarterly chart, activity | all |
 | `/requests`, `/requests/:id` | List with filters; detail with 7-step flow, role-specific action panel, timeline, spec change log; "Log a customer request" drawer | all |
 | `/spec`, `/spec/:id` | Amber "SAC INV Specs" layout (see *Amber template*): pictures with lightbox, ~100 rows, computed half load, reverse valve only for Heat & Cool, part-code dropdowns from the approved-parts master, TBD owner + due date, base model / change point list / new part list, completeness panel with jump-to-field warnings, .xlsx import with preview diff, customer/internal .xlsx export. Editable only by the assigned R&D engineer while RND/ALLOCATED/RETURNED; the internal costing summary is visible and editable by Costing only | all |
@@ -53,6 +53,7 @@ src/
 | `/costing`, `/costing/:id` | Queue; workbench: hero total + delta vs last version, clickable unit drawing (filters parts), waterfall base → change points → new parts → features → overheads → quote, change-point cost inputs, new-part price inputs, feature Yes/No toggles and shared adder prices, "Cost estimated, part code missing" flags, coil copper working, chassis parts table, overheads with capped contingency, rates used, weight donut, LPP vs SAP average toggle, previous versions, save-version drawer | costing |
 | `/commodities` | Commodity master. AICM mode: spot, Q1, Q2, Q3 avg (used), sync button. Manual mode: editable rates, upload rates sheet, "last quote used" column. Side panel: trend chart + landed-cost working per commodity | costing |
 | `/simulation` | 7 sliders (±30%), presets (copper to ₹1,700/kg landed, rupee −3%, metals −8%, compressor +10%), model selection, baseline vs scenario table, annual impact, per-commodity diverging bars, saved scenarios | costing |
+| `/bomMaster` | BOM Master: SAP's BOM items in an Excel-like sheet (search, AutoFilter, formula bar); Costing corrects cells, each keeping SAP's value, who and when; Fetch from SAP never overwrites a correction | Costing team and manager edit; heads, R&D, Admin read |
 | `/bom` | Model code → animated 5-step SAP fetch → KPIs, BOM breakup with SAP moving average vs LPP and gap, material roll-up donut | costing |
 | `/history`, `/history/:verId` | Searchable versions; pick one to see details, pick two to compare (rate effect vs scope effect, rate table, features / new parts / change points added or removed) | costing |
 | `/customer/:verId` | Customer view vs internal view of the spec frozen in the version (customer drops the internal section, base model, change points and new parts; rows that don't apply, e.g. reverse valve on Cool only, are dropped too); customer .xlsx export; email compose; send from system | costing |
@@ -61,7 +62,7 @@ src/
 | `/outbox` | Every email the system logged (spec submitted to the KAM, quotations to customers): to, cc, subject, body, attachment. Quotation bodies are hidden from non-Costing roles | all |
 | `/admin` | Users, permissions matrix, audit trail, reset demo data | admin |
 
-Global: top deck with brand, Ctrl/Cmd+K command palette, **AICM linked / Manual** rate-source switch, notification bell (unread count; a click opens the exact model and cell), one-click role switcher (Rahul, each R&D head, Ritika, Vivek, Admin; no sign-out), scrolling commodity ticker, module tabs (locked tabs show a padlock and a "restricted" page), toasts, API pill + request log, demo banner.
+Global: top deck with brand, Ctrl/Cmd+K command palette, **AICM linked / Manual** rate-source switch, notification bell (unread count; a click opens the exact model and cell), one-click role switcher (Amber's users, see *5 Dec change points*; no sign-out), scrolling commodity ticker, module tabs (locked tabs show a padlock and a "restricted" page), toasts, API pill + request log, demo banner.
 
 ## Workflow (status machine)
 
@@ -70,7 +71,7 @@ Global: top deck with brand, Ctrl/Cmd+K command palette, **AICM linked / Manual*
 
 Every transition appends to the request `hist` and to the global audit log, with who and when.
 
-A customer request holds several models; each model is its own request record (`REQ-2611-025-M1`, `-M2`, …) with its own status, engineer, spec and costing, grouped by `group`. The KAM picks the R&D head (three teams: split inverter → Navdeep, high-capacity → Mahendra, export & window → Deepa); only that head may allocate (to their own team's engineers) and approve/return (403 otherwise).
+A customer request holds several models; each model is its own request record (`REQ-2611-025-M1`, `-M2`, …) with its own status, engineer, spec and costing, grouped by `group`. The KAM picks the R&D head (two teams: split inverter → Navdeep Kumar, high-capacity → Mahender Kumar; Satbir Singh is the engineer in both); only that head may allocate (to their own team's engineers) and approve/return (403 otherwise).
 
 Each submit freezes a **revision** (customer rows, base model, change points and new parts; never internal rows or prices), emails the KAM (cc the head; logged in the Outbox) and notifies the head and Costing with the change points only. Watchers see saved edits highlighted live (from → to, who, when) until the next revision. Remarks may be pinned to a cell and notify everyone else on the request; Costing remarks that mention money stay Costing-only. Approved specs appear under Brands.
 
@@ -125,6 +126,10 @@ Other pure logic, each with tests in `src/domain/*.test.ts`:
 | GET | /api/requests | list |
 | POST | /api/requests | log a request |
 | PATCH | /api/requests/:id/allocate | lead only |
+| PATCH | /api/requests/:id/costing-owner | Costing Manager only; `{coster}` from the costing team (may be himself); APPROVED/COSTING/COSTED; allocates, reallocates or keeps |
+| GET | /api/bom-master | BOM Master: columns, rows (SAP value + correction per cell), last fetch, edit history. Costing, heads, R&D, Admin; 403 for the KAM |
+| POST | /api/bom-master/sap-sync | Costing; fetch from SAP; corrections kept, changed-under-correction flagged, missing items kept and flagged |
+| PATCH | /api/bom-master/:item | Costing; `{col, value}`; the item number column is the SAP key (400); value back to SAP's = revert; same value on a conflicted cell = keep |
 | PUT | /api/requests/:id/spec | R&D only; `{fields, changes, parts, tbd}`; validates keys and lengths; writes the spec log |
 | PUT | /api/requests/:id/spec/internal (403 for every role since 27 Nov) | Costing only; internal costing summary |
 | PUT | /api/requests/:id/pictures/:slot | R&D only; PNG/JPEG/WebP data URL ≤ 700k chars |
@@ -173,20 +178,20 @@ Other pure logic, each with tests in `src/domain/*.test.ts`:
 
 ## Acceptance checklist (run every scenario before calling it done)
 
-1. Rahul logs a request (brand, summary, spec sheet attachment, reply-by, priority, R&D head; no model selection); it appears as NEW with the head's badge count.
-2. Navdeep allocates it to Ritika (default selection); status becomes "Awaiting models". Ritika adds the models; each one is at RND.
-3. Ritika edits ISEER; the field highlights; submitting saves the change, logs it and sets SUBMITTED.
+1. Vivek (KAM) logs a request (brand, summary, spec sheet attachment, reply-by, priority, R&D head; no model selection); it appears as NEW with the head's badge count.
+2. Navdeep allocates it to Satbir (default selection); status becomes "Awaiting models". Satbir adds the models; each one is at RND.
+3. Satbir edits ISEER; the field highlights; submitting saves the change, logs it and sets SUBMITTED.
 4. Navdeep returning without a note is blocked; approving sets APPROVED.
-5. Vivek opens the workbench: total, unit drawing zone filter, change-point cost and new-part price edits, feature toggles, adder price edits and the LPP/average toggle all update live; the waterfall shows base → change points → new parts → features → overheads → quote.
+5. Vivek (Costing Manager) opens the workbench: total, unit drawing zone filter, change-point cost and new-part price edits, feature toggles, adder price edits and the LPP/average toggle all update live; the waterfall shows base → change points → new parts → features → overheads → quote.
 6. Saving a version freezes the rates; the app routes to the customer sheet; sending validates the email and sets SENT.
 7. The AICM/Manual switch changes the totals everywhere; manual edits and upload work; manual mode hides the AICM columns.
 8. The simulation copper preset lands at ~₹1,700/kg; the table and bars update; scenarios save and load.
 9. SAP BOM fetch animates the 5 steps; an unknown code shows an error toast.
 10. History: comparing Daikin v1 with v3 shows rate effect +₹2,168 and scope effect −₹128, with the scope chips listing what changed.
-11. Rahul and Ritika cannot open Costing (padlocked tab and restricted page); the mock API returns 403 on forbidden actions.
+11. Vivek (KAM) and Satbir cannot open Costing (padlocked tab and restricted page); the mock API returns 403 on forbidden actions.
 12. Admin reset restores the seed; Ctrl+K palette navigation works; the API pill logs calls.
 13. Responsive down to 390px, visible keyboard focus, reduced motion respected.
-14. The seeded 22K 5S INV (REQ-2611-024) matches Amber's sample sheet; its completeness panel shows the wall-thickness (0.21 vs 0.24) and pipe-size warnings, and the lead cannot approve it (condenser wall and base model blank, R32 charge TBD with no owner). Return → Ritika fills them → submit → approve works.
+14. The seeded 22K 5S INV (REQ-2611-024) matches Amber's sample sheet; its completeness panel shows the wall-thickness (0.21 vs 0.24) and pipe-size warnings, and the lead cannot approve it (condenser wall and base model blank, R32 charge TBD with no owner). Return → Satbir fills them → submit → approve works.
 15. Pictures: upload resizes to ≤ 800 px, thumbnail opens a lightbox, Esc closes it; non-images are rejected.
 16. Import `docs/amber/Sample_spec_sheet.xlsx`: the preview lists only the fields that would change and any unmapped cells; nothing changes until "Load into the draft", and nothing saves until Save.
 17. Export: the customer .xlsx has no internal section, base model, change points or new parts; the internal .xlsx (Costing) has them.
@@ -194,16 +199,16 @@ Other pure logic, each with tests in `src/domain/*.test.ts`:
 19. R&D, leads and KAM never receive internal rows (including in the spec change log), change-point costs, part prices, compressor cost factors, or quoted prices / customer emails in the request timeline from any API response (only the wall reference used by the warning).
 20. Change points always add up exactly to the chassis difference, for blank, TBD, TBC or invalid values on any key. A change point's cost resets when R&D changes what the row says; a new part's price resets when its part code changes.
 21. Saving a version with unpriced rows, estimated part codes or zero-priced values needs an explicit acknowledgement in the save drawer.
-22. Multi-model: Rahul logs a 3-model Voltas request and picks a head; each model gets its own id, tabs on the request page and a roll-up ("1 of 3 models approved"). Another team's head gets 403 on allocate/approve.
+22. Multi-model: Vivek (KAM) logs a 3-model Voltas request and picks a head; each model gets its own id, tabs on the request page and a roll-up ("1 of 3 models approved"). Another team's head gets 403 on allocate/approve.
 23. The spec sheet is one form laid out like Amber's sheet: each category from column B (Performance, Compressor, Evaporator…) with its picture from column C beside it and its fields under the sheet's own labels (column D), in Amber's row order; Model, Additional Features, Costing Specifications (Costing only) and Base model / Change Points / New Parts as their own blocks. Live changes show in yellow with from → to, who and when; remark pins and `?cell=` links land on the field. The styled .xlsx export still reproduces Amber's sheet and round-trips through the importer. (Replaces the earlier pixel Excel view, per the client: one portal form in the sheet's layout, not a copy of Excel.)
 24. New parts: description required; a matched description fills the SAP code; an unmatched part never blocks and Costing sees it priced from weight × material rate with an Estimated chip; Re-check SAP works.
-25. Rahul watches a model live: saved edits highlight with from → to, who, when; the submit email is in the Outbox; a cell remark notifies the engineer, whose bell opens the exact cell. Revisions compare shows changed fields only; Changed badges clear when opened.
+25. Vivek (KAM) watches a model live: saved edits highlight with from → to, who, when; the submit email is in the Outbox; a cell remark notifies the engineer, whose bell opens the exact cell. Revisions compare shows changed fields only; Changed badges clear when opened.
 26. Costing: a manual change point pre-fills the last library price with its quarter, History lists past prices, a price older than a quarter warns; the price is approved once the quote is sent.
 27. The compressor line reads "PR rate {quarter}"; switching the quarter re-prices; trends show on the workbench and Commodities; Simulation lists compressors.
 28. SAP BOM: PR spikes list (red ≥ +10%, green ≤ −10%), where-used with impact per set and total at forecast volume, copper (LME) row; Simulate spike adds a PR line and the part turns red.
 29. Quote email: To/CC chips validate each address; subject/body come from the template; the customer xlsx is attached; the send is logged on the timeline and in the Outbox.
 30. Role switcher changes persona in one click without signing out; each spec shows a What changed timeline.
-31. Brands → Voltas → 5 models → approved specs newest first → revisions compare and remarks, as Costing (quote chips) and as Rahul (no ₹ anywhere).
+31. Brands → Voltas → 5 models → approved specs newest first → revisions compare and remarks, as Costing (quote chips) and as Vivek (KAM) (no ₹ anywhere).
 32. Costing Specifications card on the workbench: generated from the spec only (no override since the 27 Nov review), TBD and wall-mismatch flags, read-only jump to the source cell, cost per line, and "Request change" per line (a remark pinned to the cell; the engineer and head are notified). Never on the customer sheet, email or export.
 33. Redaction: every endpoint above returns no prices, costs, PR rates, library prices, quote totals or internal rows to KAM, heads, R&D or Admin (tests in `src/api/mock/mockClient.test.ts`).
 
@@ -215,7 +220,7 @@ Same architecture: pure logic in `src/domain`, all data through `ApiClient`, rol
 - "Log a customer request" (KAM, also Costing and heads) takes only: customer/brand, summary, the customer's spec sheet (PDF/Excel ≤ 1.5 MB, magic-byte checked, stored in the mock DB), reply-by date, priority and the R&D head (head cards kept). No model field exists in `NewRequestInput`.
 - The request is a `CustomerRequest` (`GET /api/customer-requests`): `NEW` → the head allocates it to an engineer in the team (`PATCH /api/customer-requests/:id/allocate`) → `AWAITING` ("Awaiting models") → the engineer adds one or more models (`POST /api/customer-requests/:id/models`) → each model is a request-model (`REQ-…-M1`) at `RND` with its own spec sheet, revisions, notifications and costing, as before.
 - An added model is a new model record (`custom: true`, listed by `GET /api/models`, looked up on the client through `domain/modelRegistry.ts`). Its code is generated when left blank; codes are unique.
-- Seed migration: every seeded request has a `CustomerRequest`; the two seeded NEW requests keep their models, and allocating them moves all their models to the engineer. New seed `REQ-2611-026` (Daikin, Ritika) is at "Awaiting models" with a demo PDF attached.
+- Seed migration: every seeded request has a `CustomerRequest`; the two seeded NEW requests keep their models, and allocating them moves all their models to the engineer. New seed `REQ-2611-026` (Daikin, Satbir) is at "Awaiting models" with a demo PDF attached.
 - Attachments: `GET /api/files/:id` for the KAM, the head, the head's team, the engineer and Costing (Admin 403).
 
 ### 2. Criteria master data (MDM), dropdowns only
@@ -265,14 +270,45 @@ Same architecture: pure logic in `src/domain`, all data through `ApiClient`, rol
 - Status becomes "Reopened" (`fromStatus` kept). R&D revises (new revision) → the head approves → Costing re-costs → a new version, which can be shared and marked final. Previous versions stay frozen. The KAM, head, engineer and Costing are notified; the Costing email says "after the reopen".
 
 ### Acceptance checklist: 27 Nov review (click-through)
-R1. Rahul (KAM) logs a request with a PDF attachment and Navdeep as head; no model field. It shows NEW.
-R2. Navdeep allocates it to Ritika; it shows "Awaiting models".
-R3. Ritika opens it → Add models: picks criteria (e.g. 18K, 5-star), sees the top 6 similar models (ticks/crosses, n/m, BOM exists, last costed, no prices), selects 2 (each becomes a model with that reference), adds one brand-new model with no reference; on one spec uses "Fill spec from this model" (cells marked "From reference", confirmation before overwriting); submits each. Costing gets a "Spec change for Costing" email per submit.
+R1. Vivek (KAM) (KAM) logs a request with a PDF attachment and Navdeep as head; no model field. It shows NEW.
+R2. Navdeep allocates it to Satbir; it shows "Awaiting models".
+R3. Satbir opens it → Add models: picks criteria (e.g. 18K, 5-star), sees the top 6 similar models (ticks/crosses, n/m, BOM exists, last costed, no prices), selects 2 (each becomes a model with that reference), adds one brand-new model with no reference; on one spec uses "Fill spec from this model" (cells marked "From reference", confirmation before overwriting); submits each. Costing gets a "Spec change for Costing" email per submit.
 R4. Navdeep approves (the no-reference model too).
-R5. Vivek (Costing): spec fields are read-only (no override on the Costing Specifications card); uses "Request change" on a line (Ritika and Navdeep notified; shows in What changed); enters a tentative price for a new part (amber, who/when, a save gap); in Master data → Price adjustments adds Compressor +4% Jan–Mar 2027 and opens its impact; on the workbench (Price for Q1 2027) the compressor line shows "LBP + 4% = …"; saves a version and sends it (Shared with customer badge + Outbox link).
+R5. Vivek (Costing Manager): spec fields are read-only (no override on the Costing Specifications card); uses "Request change" on a line (Satbir and Navdeep notified; shows in What changed); enters a tentative price for a new part (amber, who/when, a save gap); in Master data → Price adjustments adds Compressor +4% Jan–Mar 2027 and opens its impact; on the workbench (Price for Q1 2027) the compressor line shows "LBP + 4% = …"; saves a version and sends it (Shared with customer badge + Outbox link).
 R6. Vivek reopens it: Cost improvement, target cost, notes, customer mail.
-R7. Ritika revises (new revision), Navdeep approves, Vivek saves the new version, shares it and marks it Customer approved (final).
-R8. Activity (global screen and the model's tab) and the Brands model page as Vivek (amounts, target) and as Rahul (no prices, no target, shares and final visible).
+R7. Satbir revises (new revision), Navdeep approves, Vivek saves the new version, shares it and marks it Customer approved (final).
+R8. Activity (global screen and the model's tab) and the Brands model page as Vivek (amounts, target) and as Vivek (KAM) (no prices, no target, shares and final visible).
+
+## 5 Dec change points (Amber): users, Costing Manager, IDU/ODU split, BOM Master
+
+### Users (demo logins)
+Amber's role holders replace the demo people: Vivek Sharma (Key Account Manager), Navdeep Kumar and Mahender Kumar (R&D Heads), Satbir Singh (R&D Engineer, in both teams), Vivek Sharma (Costing Manager), Saurabh Gupta and Harpreet Singh (Costing Team), IT Admin. Vivek holds two roles: two logins (`vivek_kam`, `vivek`) with separate permissions and one mailbox.
+
+### Costing Manager (`costmgr`)
+Works like the R&D head, for Costing. Inherits every Costing action, plus `costing:allocate`. Each request-model has `coster` (who costs it).
+- Approval notifies the manager ("the Costing Manager allocates it"); the model waits in his "Needs your action" and the Requests filter "To allocate".
+- On the request page he allocates it to Saurabh, Harpreet or himself (open-model counts shown), and can reallocate later (both people are told). Opening the workbench on an unallocated model makes it his.
+- He sees every request, including those allocated to others: the workbench and customer sheet are then read-only (banner; no price inputs, no save/send/final, no Request change). Home shows the team's workload; `/requests?coster=<id>` lists one person's models.
+- A Costing Team member sees only the models allocated to them: the API answers 404 for others and filters lists, customer requests, versions, outbox, audit, activity and brands. Spec-change emails, remarks and reopen notifications go to the model's coster and the manager.
+
+### Costing Specifications: IDU | ODU
+Model on top; IDU side: Chassis IDU, Evaporator, IDU Motor, IDU Controller; ODU side: Chassis ODU, Condenser, Compressor, ODU Motor, Fan, ODU Controller, Capillary/EEV, Service Valve, Refrigerant. Each side shows its unit's material cost and issue count. Amber's single Controller row (rows 106–119, unchanged for import/export) is shown as an IDU controller (from the IDU controller fields) and an ODU controller (Amber's row and its override flag).
+
+### BOM Master
+The BOM items as fetched from SAP (which is not sanitised), kept in the portal and corrected by Costing over time. Layout: SAP's export columns in order (Item number, Product name, Specification; SAP's other fields are added as entries in `BOM_COLUMNS`). The sheet behaves like Excel: column letters, row numbers, headers as row 1 with AutoFilter (sort, search, value ticks, (Blanks)), search across columns (also SAP's original values), quick filters (Corrected, Blanks, SAP changed, Not in SAP), name box + formula bar, arrows/Home/End/PageUp/PageDown, Enter/F2/typing to edit, Enter/Tab to commit, Esc, Ctrl+C, resizable columns, windowed rows, sheet tab and status bar.
+- A correction keeps SAP's value, who and when (tinted cell with a corner mark; details pane with history and Revert to SAP's value). Item number is SAP's key and cannot be corrected.
+- Fetch from SAP never overwrites a correction. If SAP's own value changed under a correction, the cell is flagged (amber) with Keep the correction / Use SAP's new value. Items SAP no longer returns stay, struck through, flagged "Not in SAP".
+- Amber's SAP rows are client data: `src/domain/bomMaster/sap.local.json` is gitignored; without it the demo uses a made-up sample in the same format.
+
+### Acceptance checklist: 5 Dec change points
+D1. The role picker lists exactly Amber's users; Vivek Sharma appears as Key Account Manager and as Costing Manager.
+D2. Mahender approves REQ-2611-021-M1 → Vivek (Costing Manager) is notified and sees it under To allocate; allocates it to Harpreet → Harpreet is notified and costs it; Vivek opens it read-only (banner, no inputs, no send).
+D3. Saurabh sees only REQ-2611-025-M1 (and history allocated to him); Vivek's REQ-2611-017 is "not found" for him.
+D4. Vivek reallocates REQ-2611-025-M1 to Harpreet: Saurabh is told and loses it; Home workload updates.
+D5. Workbench → Costing Specifications shows Model on top, IDU left, ODU right, with unit totals.
+D6. BOM Master as Saurabh: type in a cell → tinted, history shows SAP's value; revert works; AutoFilter on Product name shows "OUTDOOR UNIT" and "Outdoor Unit" separately; Fetch from SAP keeps the correction.
+D7. As Satbir or Navdeep the BOM Master is read-only; as the KAM it is a restricted tab.
+D8. Tests: `src/api/mock/costingAllocation.test.ts`, `src/domain/bomMaster/bomMaster.test.ts`, `src/domain/costingSpecs.test.ts`.
 
 ## Amber template
 
