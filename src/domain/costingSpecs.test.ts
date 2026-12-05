@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoCostingSpecs, CS_KEYS, costingSpecRows, sameContent } from './costingSpecs';
+import { autoCostingSpecs, CS_KEYS, costingSpecRows, costingSpecSides, sameContent } from './costingSpecs';
 import { SAMPLE_22K_SPEC } from './seed';
 
 describe('Costing Specifications shorthand', () => {
@@ -40,5 +40,28 @@ describe('Costing Specifications shorthand', () => {
     expect(by.iModel).toMatchObject({ overridden: false, placeholder: false });
     // an empty stored value shows the shorthand, not overridden
     expect(costingSpecRows({ ...amber, iEva: '' }).find((r) => r.k === 'iEva')).toMatchObject({ value: auto.iEva, overridden: false, mismatch: undefined });
+  });
+  it('splits into the model on top, IDU parts on one side and ODU parts on the other', () => {
+    const sides = costingSpecSides(amber);
+    expect(sides.model.k).toBe('iModel');
+    expect(sides.idu.map((r) => r.label)).toEqual(['Chassis IDU', 'Evaporator', 'IDU Motor', 'IDU Controller']);
+    expect(sides.odu.map((r) => r.label)).toEqual(['Chassis ODU', 'Condenser', 'Compressor', 'ODU Motor', 'Fan', 'ODU Controller', 'Capillary / EEV', 'Service Valve', 'Refrigerant']);
+    // every Amber row appears exactly once (the controller row on the ODU side), and row ids are unique
+    const ids = [sides.model, ...sides.idu, ...sides.odu].map((r) => r.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(CS_KEYS.every((k) => [sides.model, ...sides.idu, ...sides.odu].some((r) => r.k === k && r.id === (k === 'iCtl' ? 'iCtlOdu' : k)))).toBe(true);
+    // the IDU controller comes from the IDU controller fields, jumping to them
+    const idc = sides.idu.at(-1)!;
+    expect(idc.value).toBe([amber.ctlIduMake, amber.ctlIduDesc].filter(Boolean).join(' ') || 'TBD');
+    expect(idc.source[0]).toBe('ctlIduDesc');
+    // the ODU controller is Amber's Controller row
+    expect(sides.odu.find((r) => r.id === 'iCtlOdu')!.value).toBe('Megmeet ON Board reactor 680mfd');
+    // a stored override of Amber's Controller row shows on the ODU side, flagged
+    const over = costingSpecSides({ ...amber, iCtl: 'Something else entirely' }).odu.find((r) => r.id === 'iCtlOdu')!;
+    expect(over).toMatchObject({ value: 'Something else entirely', overridden: true });
+  });
+  it('a blank IDU controller is a TBD on the IDU side', () => {
+    const idc = costingSpecSides({ ...amber, ctlIduMake: '', ctlIduDesc: '' }).idu.at(-1)!;
+    expect(idc).toMatchObject({ value: 'TBD', placeholder: true });
   });
 });

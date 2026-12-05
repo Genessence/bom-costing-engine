@@ -76,7 +76,12 @@ export function sameContent(a: string, b: string, k?: string): boolean {
 }
 const wallOf = (x: string) => x.match(/([\d.]+)\s*IGT/i)?.[1];
 
-export interface CsRow { k: CsKey; label: string; auto: string; value: string; overridden: boolean; placeholder: boolean; mismatch?: string; source: string[] }
+export interface CsRow {
+  k: CsKey;
+  /** Unique per shown row: the key, or iCtlIdu / iCtlOdu for the two halves of the controller row. */
+  id: string;
+  label: string; auto: string; value: string; overridden: boolean; placeholder: boolean; mismatch?: string; source: string[];
+}
 
 /** Each Costing Specifications row: what is shown (stored override, else the shorthand), and its flags. */
 export function costingSpecRows(s: Spec): CsRow[] {
@@ -91,6 +96,37 @@ export function costingSpecRows(s: Spec): CsRow[] {
       if (w && specWall && Number(w) !== Number(specWall)) mismatch = `${CS_LABEL[k]} wall ${specWall} in the spec vs ${w} here`;
       else if (w && !specWall) mismatch = `${CS_LABEL[k]} wall is blank in the spec but ${w} here`;
     }
-    return { k, label: CS_LABEL[k], auto: auto[k], value, overridden, placeholder: isPlaceholder(value) || /\bTBD\b/.test(value), mismatch, source: CS_SOURCE[k] };
+    return { k, id: k, label: CS_LABEL[k], auto: auto[k], value, overridden, placeholder: isPlaceholder(value) || /\bTBD\b/.test(value), mismatch, source: CS_SOURCE[k] };
   });
+}
+
+/* ----- IDU | ODU split (5 Dec change point): the model on top, every indoor part on one side, every outdoor part on the
+   other. Amber's sheet keeps one Controller row (rows 106–119 are unchanged for import/export); here it is shown as an
+   IDU controller (from the IDU controller fields) and an ODU controller (Amber's row, which is the ODU board first). */
+export const CS_IDU_ORDER: CsKey[] = ['iIdu', 'iEva', 'iIfm'];
+export const CS_ODU_ORDER: CsKey[] = ['iOdu', 'iCond', 'iComp', 'iOfm', 'iFan'];
+const CS_ODU_TAIL: CsKey[] = ['iEev', 'iSvc', 'iRf'];
+export interface CsSides { model: CsRow; idu: CsRow[]; odu: CsRow[] }
+
+export function costingSpecSides(s: Spec): CsSides {
+  const rows = costingSpecRows(s);
+  const by = Object.fromEntries(rows.map((r) => [r.k, r])) as Record<CsKey, CsRow>;
+  const iduText = [v(s, 'ctlIduMake'), v(s, 'ctlIduDesc')].filter(Boolean).join(' ');
+  const oduText = [v(s, 'ctlOduMake'), v(s, 'ctlOduDesc')].filter(Boolean).join(' ');
+  const ctl = by.iCtl;
+  const iduCtl: CsRow = {
+    k: 'iCtl', id: 'iCtlIdu', label: 'IDU Controller', auto: or(iduText), value: or(iduText), overridden: false,
+    placeholder: isPlaceholder(iduText) || /\bTBD\b/.test(iduText), source: ['ctlIduDesc', 'ctlIduMake', 'ctlIduPc'],
+  };
+  // Amber's Controller row: stored (overridden) text wins; else the ODU board, else the IDU board (the sheet's rule).
+  const oduVal = ctl.overridden ? ctl.value : or(oduText || iduText);
+  const oduCtl: CsRow = {
+    ...ctl, id: 'iCtlOdu', label: 'ODU Controller', value: oduVal, auto: or(oduText || iduText),
+    placeholder: isPlaceholder(oduVal) || /\bTBD\b/.test(oduVal), source: ['ctlOduDesc', 'ctlOduMake', 'ctlOduPc'],
+  };
+  return {
+    model: by.iModel,
+    idu: [...CS_IDU_ORDER.map((k) => by[k]), iduCtl],
+    odu: [...CS_ODU_ORDER.map((k) => by[k]), oduCtl, ...CS_ODU_TAIL.map((k) => by[k])],
+  };
 }
