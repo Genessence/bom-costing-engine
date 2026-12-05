@@ -1,10 +1,12 @@
 /* What "Fetch from SAP" returns in the demo. Amber's real SAP rows are client data and never committed (the repo is
-   public): when src/domain/bomMaster/sap.local.json is on this machine it is used; otherwise (a fresh clone, CI, a
-   public deploy) a made-up sample in SAP's exact format, with the same kinds of problems (blank and inconsistent
+   public): when src/domain/bomMaster/sap.local.json is on this machine it is used in development; otherwise (a fresh
+   clone, CI, any production build) a made-up sample in SAP's exact format, with the same kinds of problems (blank and inconsistent
    fields) for Costing to clean. */
 import type { SapBomRow } from './index';
 
-const found = import.meta.glob<SapBomRow[]>('./sap.local.json', { eager: true, import: 'default' });
+// Development and tests only: a production build never contains Amber's rows, even when the file is on the machine
+// that builds it (the branch is dropped at build time, and the JSON with it).
+const found = import.meta.env.PROD ? {} : import.meta.glob<SapBomRow[]>('./sap.local.json', { eager: true, import: 'default' });
 const real = Object.values(found)[0];
 
 /** Made-up rows in SAP's layout: a finished good, then its indoor and outdoor units. Brands and codes are fictional. */

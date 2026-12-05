@@ -1,0 +1,9 @@
+# Client material (Amber) never leaves this machine, whatever deploys it
+docs/
+src/domain/amber/layout.json
+public/amber-spec/
+src/domain/bomMaster/sap.local.json
+**/*.local.json
+*.xlsx
+*.xls
+.playwright-mcp/
