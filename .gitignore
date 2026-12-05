@@ -9,3 +9,5 @@ docs/amber/
 src/domain/amber/layout.json
 public/amber-spec/
 .playwright-mcp/
+# Amber's SAP BOM rows for the BOM Master (client data): local only, the app falls back to a made-up sample
+src/domain/bomMaster/sap.local.json

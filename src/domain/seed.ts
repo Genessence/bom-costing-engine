@@ -473,7 +473,7 @@ export const SCHEDULE_DATES: Record<string, string[]> = {
 /* ----- UI catalogue constants ----- */
 export const MODULES: { id: ModuleId; label: string }[] = [
   { id: 'home', label: 'Command centre' }, { id: 'requests', label: 'Requests' }, { id: 'spec', label: 'Spec sheets' }, { id: 'models', label: 'Model master' },
-  { id: 'costing', label: 'Costing' }, { id: 'commodities', label: 'Commodities' }, { id: 'simulation', label: 'Simulation' }, { id: 'bom', label: 'SAP BOM' },
+  { id: 'costing', label: 'Costing' }, { id: 'commodities', label: 'Commodities' }, { id: 'simulation', label: 'Simulation' }, { id: 'bom', label: 'SAP BOM' }, { id: 'bomMaster', label: 'BOM Master' },
   { id: 'history', label: 'Quote history' }, { id: 'brands', label: 'Brands' }, { id: 'library', label: 'Library' }, { id: 'activity', label: 'Activity' }, { id: 'mdm', label: 'Master data' }, { id: 'outbox', label: 'Outbox' }, { id: 'admin', label: 'Admin' },
 ];
 export const ZONE_NAME: Record<string, string> = { coil: 'Heat exchanger coil', fan: 'Fan & motor', body: 'Body mouldings', louver: 'Louvers & swing', plate: 'Mounting plate', pcb: 'Electronics', cabinet: 'Cabinet', base: 'Base & mounts', comp: 'Compressor', pipe: 'Piping & refrigerant' };

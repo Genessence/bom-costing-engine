@@ -9,6 +9,7 @@ import type {
 import type { Item, ItemHit } from '../domain/itemMaster';
 import type { CpPrice } from '../domain/cpLibrary';
 import type { PrLine } from '../domain/pr';
+import type { BomColumn, BomEdit, BomRow } from '../domain/bomMaster';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -61,6 +62,9 @@ export interface SaveVersionInput {
   note: string;
 }
 export interface NewScenarioInput { name: string; pct: SimPct; models: string[] }
+/** The BOM Master as served: SAP's columns, every row (SAP value + correction per cell) and the edit history. */
+export interface BomMasterView { columns: BomColumn[]; rows: BomRow[]; lastFetch: string | null; lastFetchBy: string | null; log: BomEdit[]; /** Running on the made-up sample, not Amber's SAP rows. */ sample: boolean }
+export interface BomFetchResult { view: BomMasterView; added: number; changed: number; conflicts: number; gone: number; back: number }
 export interface ModelMaster { models: Model[]; timelines: Record<string, Milestone[]> }
 
 export interface ApiClient {
@@ -113,6 +117,12 @@ export interface ApiClient {
   /** PATCH /api/requests/:rmId/costing-owner — the Costing Manager allocates (or reallocates, or keeps) an approved model
    *  for costing; `coster` is someone in the costing team. A Costing Team member then sees only their own models. */
   allocateCosting(id: string, coster: string): Promise<Request>;
+  /** GET /api/bom-master — the BOM Master (Costing, R&D, Admin; not the KAM) */
+  bomMaster(): Promise<BomMasterView>;
+  /** POST /api/bom-master/sap-sync — fetch the BOM items from SAP again. Corrections are never overwritten (Costing) */
+  fetchBomFromSap(): Promise<BomFetchResult>;
+  /** PATCH /api/bom-master/:item — correct one cell; SAP's value is kept beside it. Back to SAP's value = revert (Costing) */
+  saveBomCell(item: string, col: string, value: string): Promise<BomRow>;
   /** PUT /api/requests/:id/spec (assigned R&D only; writes the spec log) */
   saveSpec(id: string, patch: SpecPatch): Promise<Request>;
   /** PUT /api/requests/:id/spec/internal (Costing only; the internal costing summary rows) */

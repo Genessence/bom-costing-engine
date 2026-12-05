@@ -14,6 +14,8 @@ import { snapshot } from '../../domain/revisions';
 import { cpKey, quarterOf, type CpPrice } from '../../domain/cpLibrary';
 import type { PrLine } from '../../domain/pr';
 import { emailOf } from '../../domain/seed';
+import { applyBomEdit, emptyBomMaster, mergeSapFetch, type BomMasterState } from '../../domain/bomMaster';
+import { sapBomRows } from '../../domain/bomMaster/sapSource';
 
 /** v8: Amber's real users, the Costing Manager role and costing allocation, the BOM Master. */
 export const STORE_KEY = 'bom-costing-poc-v8';
@@ -51,6 +53,8 @@ export interface DB {
   critical: CriticalComponent[];
   /** Critical-component price adjustments, newest first, cancelled ones kept (Costing only). */
   adjustments: PriceAdjustment[];
+  /** BOM Master: the BOM items fetched from SAP, with Costing's corrections. */
+  bomMaster: BomMasterState;
 }
 
 export function seedCritical(): CriticalComponent[] {
@@ -295,7 +299,16 @@ export function freshDB(): DB {
     mdm: seedMdm(),
     critical: seedCritical(),
     adjustments: [],
+    bomMaster: seedBomMaster(),
   };
+}
+
+/** The BOM Master after the first fetch from SAP, with one correction already made (SAP's upper-case product name). */
+function seedBomMaster(): BomMasterState {
+  let st = mergeSapFetch(emptyBomMaster(), sapBomRows(), 'vivek', '2026-11-03 09:10').state;
+  const shouty = st.rows.find((r) => r.sap.product && r.sap.product === r.sap.product.toUpperCase() && /[A-Z]{4}/.test(r.sap.product));
+  if (shouty) st = applyBomEdit(st, shouty.id, 'product', shouty.sap.product.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()), 'saurabh', '2026-11-04 11:25');
+  return st;
 }
 
 const storage = (): Storage | null => {
@@ -307,7 +320,7 @@ export function loadDB(): DB {
     const s = storage()?.getItem(STORE_KEY);
     if (s) {
       const db = JSON.parse(s) as DB;
-      if (db && Array.isArray(db.requests) && db.requests.every((r) => r.group && r.revisions) && db.outbox && db.cpLibrary && db.prLines && db.timelines && db.featurePrices && db.groups && db.mdm && db.critical && db.adjustments) return db;
+      if (db && Array.isArray(db.requests) && db.requests.every((r) => r.group && r.revisions) && db.outbox && db.cpLibrary && db.prLines && db.timelines && db.featurePrices && db.groups && db.mdm && db.critical && db.adjustments && db.bomMaster && Array.isArray(db.bomMaster.rows)) return db;
     }
   } catch { /* corrupt or blocked storage: fall back to seed */ }
   return freshDB();

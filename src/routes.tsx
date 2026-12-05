@@ -14,6 +14,7 @@ import { Workbench } from './features/costing/Workbench';
 import { Commodities } from './features/commodities/Commodities';
 import { Simulation } from './features/simulation/Simulation';
 import { Bom } from './features/bom/Bom';
+import { BomMaster } from './features/bomMaster/BomMaster';
 import { History } from './features/history/History';
 import { CustomerSheet } from './features/customer/CustomerSheet';
 import { Library } from './features/library/Library';
@@ -45,6 +46,7 @@ export function AppRoutes() {
       <Route path="/commodities" element={<Guard mod="commodities"><Commodities /></Guard>} />
       <Route path="/simulation" element={<Guard mod="simulation"><Simulation /></Guard>} />
       <Route path="/bom" element={<Guard mod="bom"><Bom /></Guard>} />
+      <Route path="/bomMaster" element={<Guard mod="bomMaster"><BomMaster /></Guard>} />
       <Route path="/history" element={<Guard mod="history"><History /></Guard>} />
       <Route path="/history/:verId" element={<Guard mod="history"><History /></Guard>} />
       <Route path="/customer/:verId" element={<Guard mod="history"><CustomerSheet /></Guard>} />

@@ -4,6 +4,8 @@
    internal costing rows, change-point costs and part prices are only sent to Costing. */
 import { PREFILL_KEYS } from '../../domain/prefill';
 import { INTERNAL_KEYS, ALL_ROWS, computedValue, specFor, modelInput, internalFlagsOf, isTbc, isTbd, num, quote, rowDef, specLabel, validateSpec } from '../../domain/engine';
+import { applyBomEdit, BOM_COLUMNS, BomEditError, mergeSapFetch } from '../../domain/bomMaster';
+import { SAP_BOM_IS_SAMPLE, sapBomRows } from '../../domain/bomMaster/sapSource';
 import { can, canCost, canEditSpec, canRecheck, canRemark, COSTABLE_STATUSES, isCosting, isHeadOf, seesCosts, seesRequest, type Action } from '../../domain/permissions';
 import { APPROVED_PARTS, refModelById, COMMODITIES, FEATURES, IDU_CHASSIS, COSTING_MANAGERS, COSTING_TEAM, emailOf, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, rmId, SAP_LPP, TEAMS, TODAY, UPLOAD_SHEET, volumeOf } from '../../domain/seed';
 import { CRITERION_KEYS, criterionLabel, findValue, usage, valueId } from '../../domain/criteria';
@@ -200,6 +202,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
     const r = DB.requests.find((x) => x.model === v.model && (x.id === v.req || x.group === v.req));
     return r ? seesRequest(u, r) : v.by === u.id;
   };
+  const bomView = () => ({ columns: BOM_COLUMNS, rows: DB.bomMaster.rows, lastFetch: DB.bomMaster.lastFetch, lastFetchBy: DB.bomMaster.lastFetchBy, log: DB.bomMaster.log.slice(0, 300), sample: SAP_BOM_IS_SAMPLE });
   /** Costing people to tell about a model: whoever it is allocated to, and the Costing Manager(s). */
   const costingFor = (r: Request): string[] => [...new Set([...(r.coster ? [r.coster] : []), ...COSTING_MANAGERS])];
   const needStatus = (r: Request, ok: readonly string[], what: string) => {
@@ -1300,6 +1303,31 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         if (targetCost != null) audit(u.id, 'Customer target cost recorded for ' + modelCode(r), id + ' · ₹' + targetCost.toLocaleString('en-IN') + ' per set', true);
         return out(r);
       }, 300),
+
+    bomMaster: () =>
+      call('GET', '/api/bom-master', () => { allow('bomMaster:read', 'Your role cannot open the BOM Master'); return bomView(); }, 220),
+
+    fetchBomFromSap: () =>
+      call('POST', '/api/bom-master/sap-sync', () => {
+        const u = allow('bomMaster:write', 'Only the costing team fetches the BOM Master from SAP');
+        const res = mergeSapFetch(DB.bomMaster, sapBomRows(), u.id, nowStamp());
+        DB.bomMaster = res.state;
+        audit(u.id, 'Fetched the BOM Master from SAP', res.added + ' new, ' + res.changed + ' changed in SAP, ' + res.conflicts + ' corrections to recheck, ' + res.gone + ' no longer in SAP');
+        const { state: _s, ...counts } = res; // eslint-disable-line @typescript-eslint/no-unused-vars
+        return { view: bomView(), ...counts };
+      }, 900),
+
+    saveBomCell: (item, col, value) =>
+      call('PATCH', '/api/bom-master/' + encodeURIComponent(String(item).slice(0, 60)), () => {
+        const u = allow('bomMaster:write', 'Only the costing team corrects the BOM Master');
+        const before = DB.bomMaster;
+        try { DB.bomMaster = applyBomEdit(DB.bomMaster, item, col, value, u.id, nowStamp()); }
+        catch (e) { if (e instanceof BomEditError) throw new ApiError(e.status, e.message); throw e; }
+        const row = DB.bomMaster.rows.find((r) => r.id === item)!;
+        const last = DB.bomMaster.log[0];
+        if (DB.bomMaster !== before) audit(u.id, (last.kind === 'revert' ? 'Reverted to SAP: ' : last.kind === 'keep' ? 'Kept BOM Master correction after a SAP change: ' : 'Corrected BOM Master: ') + (BOM_COLUMNS.find((c) => c.key === col)?.label ?? col), item);
+        return row;
+      }, 160),
 
     resetDemo: () =>
       call('POST', '/api/admin/reset-demo', () => {
