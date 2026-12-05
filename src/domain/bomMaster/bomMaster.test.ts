@@ -50,7 +50,8 @@ describe('BOM Master domain', () => {
     expect(() => applyBomEdit(st, 'FG-1', 'price', 'X', 'u', 't')).toThrow(/Unknown column/);
     expect(() => applyBomEdit(st, 'FG-1', 'spec', 5 as unknown as string, 'u', 't')).toThrow(/text/);
     expect(() => applyBomEdit(st, 'NOPE', 'spec', 'X', 'u', 't')).toThrow(/No item/);
-    expect(() => applyBomEdit(st, 'FG-1', 'spec', 'x'.repeat(1001), 'u', 't')).toThrow(/characters/);
+    expect(() => applyBomEdit(st, 'FG-1', 'spec', 'x'.repeat(201), 'u', 't')).toThrow(/200 characters/);
+    expect(cellValue(applyBomEdit(st, 'FG-1', 'spec', 'x'.repeat(200), 'u', 't').rows[0], 'spec')).toHaveLength(200);
     expect(cellValue(applyBomEdit(st, 'FG-1', 'spec', 'a\u0000b\nc', 'u', 't').rows[0], 'spec')).toBe('a b c');
   });
 
@@ -65,7 +66,7 @@ describe('BOM Master domain', () => {
       { item: 'FG-2', product: 'duplicate', spec: '' },
     ];
     const res = mergeSapFetch(st, next, 'harpreet', '2026-12-05 08:00');
-    expect(res).toMatchObject({ added: 1, changed: 1, conflicts: 1, gone: 1, back: 0 });
+    expect(res).toMatchObject({ added: 1, changed: 1, conflicts: 1, gone: 1, back: 0, caughtUp: 0, skippedBlank: 1, duplicates: ['FG-2'] });
     const by = Object.fromEntries(res.state.rows.map((r) => [r.id, r]));
     expect(res.state.rows.map((r) => r.id)).toEqual(['FG-2', 'FG-1', 'FG-1-I', 'FG-1-O']); // SAP's order, missing last
     expect(cellValue(by['FG-1-I'], 'product')).toBe('Indoor Unit'); // kept
@@ -81,10 +82,25 @@ describe('BOM Master domain', () => {
     expect(cellState(k1, 'spec')).toBe('fixed');
     expect(k1.fix.spec.sapAtFix).toBe('1.0 T 3S INV');
     expect(kept.log[0]).toMatchObject({ kind: 'keep', who: 'vivek' });
+    // "Use SAP's new value" on a conflict reverts it
+    const took = applyBomEdit(res.state, 'FG-1', 'spec', '1.0 T 3S INV', 'vivek', 't4');
+    expect(took.rows.find((r) => r.id === 'FG-1')!.fix.spec).toBeUndefined();
+    expect(took.log[0].kind).toBe('revert');
     // it comes back in a later fetch
     const again = mergeSapFetch(res.state, SAP, 'vivek', 't');
     expect(again.back).toBe(1);
     expect(again.state.rows.find((r) => r.id === 'FG-1-O')!.inSap).toBe(true);
+  });
+
+  it('SAP catching up with a correction removes it (logged); an empty SAP answer is refused', () => {
+    const st = applyBomEdit(fetch1(), 'FG-1-I', 'product', 'Indoor Unit', 'saurabh', 't1');
+    const res = mergeSapFetch(st, SAP.map((r) => (r.item === 'FG-1-I' ? { ...r, product: 'Indoor Unit' } : r)), 'vivek', 't2');
+    expect(res.caughtUp).toBe(1);
+    expect(res.state.rows[1].fix.product).toBeUndefined();
+    expect(cellState(res.state.rows[1], 'product')).toBe('sap');
+    expect(res.state.log[0]).toMatchObject({ kind: 'sap', id: 'FG-1-I', col: 'product' });
+    expect(() => mergeSapFetch(st, [], 'vivek', 't')).toThrow(/no BOM rows/);
+    expect(() => mergeSapFetch(st, [{ item: '', product: 'x', spec: '' }], 'vivek', 't')).toThrow(/no BOM rows/);
   });
 
   it('search covers every column and SAP\'s original value; Excel-style column filters, quick filters and sort', () => {
@@ -130,8 +146,11 @@ describe('BOM Master API', () => {
     expect(v.columns.map((c) => c.key)).toEqual(['item', 'product', 'spec']);
     expect(v.rows.some((r) => Object.keys(r.fix).length)).toBe(true); // the seeded correction
     const id = v.rows[1].id;
-    const r = await api.saveBomCell(id, 'spec', 'Corrected spec');
+    const { row: r, entry } = await api.saveBomCell(id, 'spec', 'Corrected spec');
     expect(r.fix.spec).toMatchObject({ value: 'Corrected spec', by: 'harpreet' });
+    expect(entry).toMatchObject({ kind: 'fix', who: 'harpreet', to: 'Corrected spec' });
+    expect((await api.saveBomCell(id, 'spec', 'Corrected spec')).entry).toBeNull();
+    await expect(api.saveBomCell({} as unknown as string, 'spec', 'x')).rejects.toMatchObject({ status: 400 });
     await expect(api.saveBomCell(id, 'item', 'X')).rejects.toMatchObject({ status: 400 });
     await expect(api.saveBomCell('NOPE', 'spec', 'X')).rejects.toMatchObject({ status: 404 });
     await api.login('vivek');

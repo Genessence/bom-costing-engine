@@ -54,3 +54,9 @@ export function quoteOf(versions: Version[], r: Pick<Request, 'id' | 'model'>): 
   const any = own ?? pick(versions.filter((v) => v.model === r.model));
   return any ? { v: any.v, total: any.total, on: any.on, earlier: !own, final: !!any.final } : null;
 }
+
+/** The request-model a version belongs to. Versions saved here carry the request-model id; older (seeded) quotes carry
+ *  the customer request id, so both are matched, always for the same model. Undefined = no request (fail closed). */
+export function requestOfVersion<R extends Pick<Request, 'id' | 'group' | 'model'>>(requests: R[], v: Pick<Version, 'req' | 'model'>): R | undefined {
+  return requests.find((x) => x.model === v.model && (x.id === v.req || x.group === v.req));
+}

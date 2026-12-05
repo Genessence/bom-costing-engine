@@ -60,6 +60,10 @@ describe('Costing Specifications shorthand', () => {
     const over = costingSpecSides({ ...amber, iCtl: 'Something else entirely' }).odu.find((r) => r.id === 'iCtlOdu')!;
     expect(over).toMatchObject({ value: 'Something else entirely', overridden: true });
   });
+  it('a blank ODU controller is a TBD on the ODU side, never the IDU board', () => {
+    const odc = costingSpecSides({ ...amber, iCtl: '', ctlOduMake: '', ctlOduDesc: '', ctlIduMake: 'Megmeet', ctlIduDesc: 'IDU board' }).odu.find((r) => r.id === 'iCtlOdu')!;
+    expect(odc).toMatchObject({ value: 'TBD', placeholder: true });
+  });
   it('a blank IDU controller is a TBD on the IDU side', () => {
     const idc = costingSpecSides({ ...amber, ctlIduMake: '', ctlIduDesc: '' }).idu.at(-1)!;
     expect(idc).toMatchObject({ value: 'TBD', placeholder: true });

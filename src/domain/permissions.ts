@@ -58,10 +58,10 @@ export const seesCosts = (role: RoleId): boolean => isCosting(role);
 /** A Costing Team member sees only the models the Costing Manager allocated to them. Everyone else sees every request
  *  (redacted by role); the Costing Manager sees all of them, including the ones allocated to others. */
 export const seesRequest = (u: Person, r: Pick<Request, 'coster'>): boolean => u.role !== 'costing' || r.coster === u.id;
-/** Who may do costing work on a model: the person it is allocated to. The Costing Manager may also take an
- *  unallocated one himself; a model allocated to someone else he watches read-only (he can reallocate it). */
-export const canCost = (u: Person, r: Pick<Request, 'coster'>): boolean =>
-  isCosting(u.role) && (r.coster === u.id || (u.role === 'costmgr' && !r.coster));
+/** Who may do costing work on a model: only the person it is allocated to. The Costing Manager takes a model by
+ *  allocating it to himself ("Keep it"), never as a side effect of opening it; one allocated to someone else he
+ *  watches read-only and can reallocate. */
+export const canCost = (u: Person, r: Pick<Request, 'coster'>): boolean => isCosting(u.role) && !!r.coster && r.coster === u.id;
 /** Approved and waiting for the Costing Manager to allocate. */
 export const needsCostingOwner = (r: Pick<Request, 'coster' | 'status'>): boolean => !r.coster && (COSTABLE_STATUSES as readonly string[]).includes(r.status) && r.status !== 'SENT';
 
@@ -92,7 +92,8 @@ export function queueForGroup(user: Person, g: CustomerRequest): boolean {
 /** A head acts only on requests routed to them (allocate, approve, return). */
 export const isHeadOf = (user: Person, r: Request): boolean => user.role === 'lead' && r.lead === user.id;
 
-/** Who may post a remark on a request: Costing, its R&D head, its engineer, or the KAM who logged it. */
+/** Who may post a remark on a request: Costing (the Costing Manager on any model, as oversight; a team member on
+ *  their own), its R&D head, its engineer, or the KAM who logged it. */
 export const canRemark = (u: Person, r: Request): boolean =>
   (isCosting(u.role) && seesRequest(u, r)) || isHeadOf(u, r) || (u.role === 'rnd' && r.assignee === u.id) || (u.role === 'kam' && r.kam === u.id);
 /** Who may re-run the SAP match on the New Part List: the engineer while editing, or Costing before the quote is sent. */

@@ -4,7 +4,8 @@
    internal costing rows, change-point costs and part prices are only sent to Costing. */
 import { PREFILL_KEYS } from '../../domain/prefill';
 import { INTERNAL_KEYS, ALL_ROWS, computedValue, specFor, modelInput, internalFlagsOf, isTbc, isTbd, num, quote, rowDef, specLabel, validateSpec } from '../../domain/engine';
-import { applyBomEdit, BOM_COLUMNS, BomEditError, mergeSapFetch } from '../../domain/bomMaster';
+import { applyBomEdit, BOM_COLUMNS, BomEditError, BomFetchError, mergeSapFetch, type FetchResult } from '../../domain/bomMaster';
+import { requestOfVersion } from '../../domain/requests';
 import { SAP_BOM_IS_SAMPLE, sapBomRows } from '../../domain/bomMaster/sapSource';
 import { can, canCost, canEditSpec, canRecheck, canRemark, COSTABLE_STATUSES, isCosting, isHeadOf, seesCosts, seesRequest, type Action } from '../../domain/permissions';
 import { APPROVED_PARTS, refModelById, COMMODITIES, FEATURES, IDU_CHASSIS, COSTING_MANAGERS, COSTING_TEAM, emailOf, MILESTONES, MODELS, ODU_CHASSIS, PEOPLE, rmId, SAP_LPP, TEAMS, TODAY, UPLOAD_SHEET, volumeOf } from '../../domain/seed';
@@ -174,33 +175,34 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
     if (!r || (session && !seesRequest(session, r))) throw new ApiError(404, 'Request ' + String(id).slice(0, 40) + ' not found');
     return r;
   };
-  /** Costing work on a model: only the person it is allocated to. The Costing Manager may take an unallocated model
-   *  himself (see claim); one allocated to someone else he watches read-only and can reallocate. Checks only. */
+  /** Costing work on a model: only the person it is allocated to. The Costing Manager takes one by allocating it to
+   *  himself; one allocated to someone else he watches read-only and can reallocate. */
   const costWork = (u: Person, r: Request) => {
-    if (!isCosting(u.role)) return;
-    if (!canCost(u, r)) throw new ApiError(403, 'This model is allocated to ' + (r.coster && own(PEOPLE, r.coster) ? PEOPLE[r.coster].name : 'another costing engineer') + '. Only they can work on it' + (u.role === 'costmgr' ? '; reallocate it to take it over.' : '.'));
-  };
-  /** After a successful costing write by the Costing Manager on an unallocated model: it becomes his. */
-  const claim = (u: Person, r: Request) => {
-    if (u.role === 'costmgr' && !r.coster) {
-      r.coster = u.id;
-      r.hist.push({ t: nowStamp(), who: u.id, a: 'Kept for costing', n: u.name + ' is costing this model' });
-      audit(u.id, 'Kept for costing', r.id);
-    }
+    if (!isCosting(u.role) || canCost(u, r)) return;
+    if (!r.coster) throw new ApiError(403, u.role === 'costmgr' ? 'Allocate this model first (or keep it yourself) before costing it' : 'This model is not allocated to you');
+    throw new ApiError(403, 'This model is allocated to ' + (own(PEOPLE, r.coster) ? PEOPLE[r.coster].name : 'another costing engineer') + '. Only they can work on it' + (u.role === 'costmgr' ? '; reallocate it to take it over.' : '.'));
   };
   /** Requests (and customer requests) a Costing Team member may not see. Empty for every other role. */
   const hiddenIds = (u: Person): Set<string> => {
     if (u.role !== 'costing') return new Set();
     const hide = new Set(DB.requests.filter((r) => !seesRequest(u, r)).map((r) => r.id));
     const visibleGroups = new Set(DB.requests.filter((r) => seesRequest(u, r)).map((r) => r.group));
+    DB.groups.forEach((g) => { if (g.kam === u.id) visibleGroups.add(g.id); }); // a request they logged themselves
     DB.groups.forEach((g) => { if (!visibleGroups.has(g.id)) hide.add(g.id); });
     DB.requests.forEach((r) => { if (!visibleGroups.has(r.group)) hide.add(r.group); });
     return hide;
   };
+  /** A Costing Team member sees a version only if its request is allocated to them (no request: not visible). */
   const versionVisible = (u: Person, v: Version) => {
     if (u.role !== 'costing') return true;
-    const r = DB.requests.find((x) => x.model === v.model && (x.id === v.req || x.group === v.req));
-    return r ? seesRequest(u, r) : v.by === u.id;
+    const r = requestOfVersion(DB.requests, v);
+    return !!r && seesRequest(u, r);
+  };
+  /** The request a version belongs to, for costing writes on it: fail closed. */
+  const versionRequest = (v: Version): Request => {
+    const r = requestOfVersion(DB.requests, v);
+    if (!r) throw new ApiError(409, 'v' + v.v + ' is an archived quote with no request in the system; save a new version from a request instead');
+    return r;
   };
   const bomView = () => ({ columns: BOM_COLUMNS, rows: DB.bomMaster.rows, lastFetch: DB.bomMaster.lastFetch, lastFetchBy: DB.bomMaster.lastFetchBy, log: DB.bomMaster.log.slice(0, 300), sample: SAP_BOM_IS_SAMPLE });
   /** Costing people to tell about a model: whoever it is allocated to, and the Costing Manager(s). */
@@ -208,10 +210,12 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
   const needStatus = (r: Request, ok: readonly string[], what: string) => {
     if (!ok.includes(r.status)) throw new ApiError(409, 'Cannot ' + what + ' while the request is ' + r.status);
   };
-  const out = (r: Request) => { const u = me(); return viewFor(withShares(r, seesCosts(u.role)), u, DB.seen[u.id]?.[r.id]); };
-  /** Every role sees that a version of this model went to the customer, and which is the customer-approved final (no prices). */
-  const withShares = (r: Request, costs: boolean): Request => {
-    const vs = DB.versions.filter((v) => v.model === r.model);
+  const out = (r: Request) => { const u = me(); return viewFor(withShares(r, u), u, DB.seen[u.id]?.[r.id]); };
+  /** Every role sees that a version of this model went to the customer, and which is the customer-approved final (no prices).
+   *  A Costing Team member sees only versions of models allocated to them. */
+  const withShares = (r: Request, u: Person): Request => {
+    const costs = seesCosts(u.role);
+    const vs = DB.versions.filter((v) => v.model === r.model && versionVisible(u, v));
     const shared = vs.flatMap((v) => (v.shares ?? []).map((s) => ({ v: v.v, t: s.t, mailId: s.mailId, to: costs ? s.to : 'Customer' }))).sort((a, b) => a.t.localeCompare(b.t));
     const fv = vs.find((v) => v.final);
     const nr: Request = { ...r };
@@ -222,6 +226,8 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
   /** Seeded models (with a BOM) and the ones R&D added, with any criteria edits applied. */
   const allModels = (): Model[] => [...MODELS.map((m) => (DB.modelCriteria[m.id] ? { ...m, criteria: DB.modelCriteria[m.id] } : m)), ...DB.customModels];
   const modelFind = (id: string): Model | undefined => allModels().find((m) => m.id === id);
+  /** Models a user may list: a model R&D added on a request is hidden from a Costing Team member not on that request. */
+  const listedModels = (u: Person): Model[] => allModels().filter((m) => !m.custom || u.role !== 'costing' || DB.requests.some((r) => r.model === m.id && seesRequest(u, r)));
   const modelCode = (r: Request) => modelFind(r.model)?.code ?? r.model;
   const group = (id: string): CustomerRequest => {
     const g = DB.groups.find((x) => x.id === id);
@@ -564,10 +570,19 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         needStatus(r, COSTABLE_STATUSES, 'price this request');
         costWork(u, r);
         const ok = (v: unknown, neg: boolean) => v === null || (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1_000_000 && (neg || v >= 0));
+        // All-or-nothing: check every entry before writing any.
         Object.entries(e?.cpCost ?? {}).forEach(([cid, v]) => {
-          const c = r.changes.find((x) => x.id === cid);
-          if (!c) throw new ApiError(404, 'No change point ' + cid);
+          if (!r.changes.some((x) => x.id === cid)) throw new ApiError(404, 'No change point ' + String(cid).slice(0, 40));
           if (!ok(v, true)) throw new ApiError(400, 'A change point cost is a number of rupees (negative for a saving)');
+        });
+        Object.entries(e?.partPrice ?? {}).forEach(([pid, v]) => {
+          const p = r.parts.find((x) => x.id === pid);
+          if (!p) throw new ApiError(404, 'No new part ' + String(pid).slice(0, 40));
+          if (!ok(v, false)) throw new ApiError(400, 'A part price is zero or more');
+          if (v !== null && p.pc && own(SAP_LPP, p.pc)) throw new ApiError(409, p.pc + ' has a last buying price in purchase history, which is used automatically. A tentative price is only for parts without one.');
+        });
+        Object.entries(e?.cpCost ?? {}).forEach(([cid, v]) => {
+          const c = r.changes.find((x) => x.id === cid)!;
           c.cost = v;
           // The library keeps one working price per change per request; it is approved when the quote is sent.
           const key = cpKey(c);
@@ -575,15 +590,11 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
           if (v !== null) DB.cpLibrary.push({ id: 'CPL-' + ++seq, key, label: c.label, from: c.from, to: c.to, model: r.model, rm: r.id, date: nowStamp().slice(0, 10), quarter: quarterOf(nowStamp().slice(0, 10)), price: v, by: u.id, approved: false });
         });
         Object.entries(e?.partPrice ?? {}).forEach(([pid, v]) => {
-          const p = r.parts.find((x) => x.id === pid);
-          if (!p) throw new ApiError(404, 'No new part ' + pid);
-          if (!ok(v, false)) throw new ApiError(400, 'A part price is zero or more');
-          if (v !== null && p.pc && own(SAP_LPP, p.pc)) throw new ApiError(409, p.pc + ' has a last buying price in purchase history, which is used automatically. A tentative price is only for parts without one.');
+          const p = r.parts.find((x) => x.id === pid)!;
           p.price = v;
           if (v === null) { delete p.priceBy; delete p.priceAt; } else { p.priceBy = u.id; p.priceAt = nowStamp(); }
         });
         audit(u.id, 'Priced change points / new parts', id);
-        claim(u, r);
         return out(r);
       }),
 
@@ -730,9 +741,8 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
       call('POST', '/api/costing/' + id + '/start', () => {
         const u = allow('costing:write', 'Only the costing team can open the workbench');
         const r = req(id);
+        costWork(u, r);
         if (r.status === 'APPROVED') {
-          costWork(u, r);
-          claim(u, r);
           r.status = 'COSTING';
           r.hist.push({ t: nowStamp(), who: u.id, a: 'Started costing', n: 'Source: ' + (source === 'Manual' ? 'Manual' : 'AICM') });
           audit(u.id, 'Started costing', id);
@@ -750,7 +760,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
 
     models: () => call('GET', '/api/models', () => {
       const u = me();
-      const list = allModels();
+      const list = listedModels(u);
       const models = list.map((m) => redactModel(m, u));
       return { models, timelines: DB.timelines };
     }, 220),
@@ -864,7 +874,6 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         r.status = 'COSTED';
         r.hist.push({ t: nowStamp(), who: u.id, a: 'Saved costing v' + v.v, n: '₹' + Math.round(v.total).toLocaleString('en-IN') + ' per set, ' + payload.source });
         audit(u.id, 'Saved costing v' + v.v, reqId);
-        claim(u, r);
         return v;
       }),
 
@@ -917,22 +926,22 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         if (bad) throw new ApiError(400, bad + ' is not a valid email address');
         const v = DB.versions.find((x) => x.id === verId);
         if (!v || !versionVisible(u, v)) throw new ApiError(404, 'Version ' + String(verId).slice(0, 40) + ' not found');
-        const rq = DB.requests.find((x) => x.id === v.req);
-        if (rq) costWork(u, rq);
-        if (rq && !(COSTABLE_STATUSES as readonly string[]).includes(rq.status)) throw new ApiError(409, 'This model is ' + rq.status.toLowerCase() + '; send a quote once it is costed again');
+        const rq = versionRequest(v);
+        costWork(u, rq);
+        if (!(COSTABLE_STATUSES as readonly string[]).includes(rq.status)) throw new ApiError(409, 'This model is ' + rq.status.toLowerCase() + '; send a quote once it is costed again');
         const latest = DB.versions.filter((x) => x.model === v.model).sort((a, b) => b.v - a.v)[0];
         if (latest && latest.id !== v.id) throw new ApiError(409, 'v' + v.v + ' is not the latest version (v' + latest.v + '); send the latest');
         const m = modelFind(v.model)!;
         const t = quoteTemplate(m.brand, m.name, m.code, v.v, v.quarter, v.total, v.basis, u.name);
         v.status = 'SENT'; v.sentTo = to.join(', ');
         const sentMail = { id: '' };
-        const r = DB.requests.find((x) => x.id === v.req);
-        if (r) { r.status = 'SENT'; r.hist.push({ t: nowStamp(), who: u.id, a: 'Sent customer sheet', n: 'v' + v.v + ' to ' + v.sentTo + (cc.length ? ' (cc ' + cc.join(', ') + ')' : '') }); }
+        const r = rq;
+        { r.status = 'SENT'; r.hist.push({ t: nowStamp(), who: u.id, a: 'Sent customer sheet', n: 'v' + v.v + ' to ' + v.sentTo + (cc.length ? ' (cc ' + cc.join(', ') + ')' : '') }); }
         DB.mails.unshift({ t: nowStamp(), to: v.sentTo, ver: verId });
         DB.cpLibrary.forEach((x) => { if (x.rm === v.req) x.approved = true; });
         sentMail.id = mail({ kind: 'quote', costing: true, rm: v.req, to, cc, subject: t.subject, body: t.body, attachment: { name: 'BOM_Costing_' + m.code.replace(/[^A-Za-z0-9._-]+/g, '_') + '_v' + v.v + '_customer.xlsx', rows: 0 } }).id;
         v.shares = [...(v.shares ?? []), { t: nowStamp(), mailId: sentMail.id, to: v.sentTo }];
-        if (r) notify([r.kam ?? ''], { kind: 'quote', title: 'Quote sent: ' + m.code, body: u.name + ' sent the quotation to ' + to.length + ' customer contact' + (to.length > 1 ? 's' : '') + '.', rm: r.id });
+        notify([r.kam ?? ''], { kind: 'quote', title: 'Quote sent: ' + m.code, body: u.name + ' sent the quotation to ' + to.length + ' customer contact' + (to.length > 1 ? 's' : '') + '.', rm: r.id });
         audit(u.id, 'Emailed customer sheet v' + v.v + ' to ' + v.sentTo, v.req);
         return v;
       }, 900),
@@ -941,7 +950,8 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
       call('POST', '/api/requests/' + id + '/change-requests', () => {
         const u = allow('spec:requestChange', 'Only Costing requests spec changes from R&D');
         const r = req(id);
-        costWork(u, r);
+        // A change request is a message to R&D, not costing work: the Costing Manager may ask before allocating.
+        if (!(u.role === 'costmgr' && !r.coster)) costWork(u, r);
         if (['NEW', 'AWAITING', 'ALLOCATED'].includes(r.status)) throw new ApiError(409, 'There is no spec to change yet');
         const key = typeof input?.key === 'string' ? input.key : '';
         if (!(EDITABLE_KEYS.has(key) || key === 'baseModel')) throw new ApiError(400, 'Pick the spec cell R&D should change');
@@ -978,13 +988,15 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         return out(r);
       }, 250),
 
-    notifications: () => call('GET', '/api/notifications', () => { const u = me(); return DB.notifications.filter((n) => n.to === u.id).slice(0, 60); }, 150),
+    // After a reallocation the previous coster keeps only the allocation notices ("moved to …"), not what was said about the model.
+    notifications: () => call('GET', '/api/notifications', () => { const u = me(); const hide = hiddenIds(u); return DB.notifications.filter((n) => n.to === u.id && (!hide.has(n.rm) || n.kind === 'allocate')).slice(0, 60); }, 150),
 
     markRead: (ids) =>
       call('POST', '/api/notifications/read', () => {
         const u = me();
         DB.notifications.forEach((n) => { if (n.to === u.id && (ids === 'all' || (Array.isArray(ids) && ids.includes(n.id)))) n.read = true; });
-        return DB.notifications.filter((n) => n.to === u.id).slice(0, 60);
+        const hide = hiddenIds(u);
+        return DB.notifications.filter((n) => n.to === u.id && (!hide.has(n.rm) || n.kind === 'allocate')).slice(0, 60);
       }, 120),
 
     markSeen: (id) =>
@@ -1020,7 +1032,7 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
     brands: () => call('GET', '/api/brands', () => {
       const u = allow('brands:read', 'Your role cannot open the brand catalogue');
       const by = new Map<string, BrandSummary>();
-      allModels().filter((m) => m.brand !== 'Amber CBU').forEach((m) => {
+      listedModels(u).filter((m) => m.brand !== 'Amber CBU').forEach((m) => {
         const ap = DB.requests.filter((r) => r.model === m.id && onBrands(r) && seesRequest(u, r));
         const b = by.get(m.brand) ?? { brand: m.brand, models: [], approved: 0 };
         b.models.push({ id: m.id, code: m.code, name: m.name, series: m.series, approved: ap.length, latest: ap.map(approvedOn).sort().pop() ?? null });
@@ -1250,16 +1262,18 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
         const u = allow('version:final', 'Only Costing marks the customer-approved version');
         const v = DB.versions.find((x) => x.id === verId);
         if (!v || !versionVisible(u, v)) throw new ApiError(404, 'Version ' + String(verId).slice(0, 40) + ' not found');
-        const owner = DB.requests.find((x) => x.id === v.req);
-        if (owner) costWork(u, owner);
+        const owner = versionRequest(v);
+        costWork(u, owner);
         if (!v.shares?.length) throw new ApiError(409, 'Share v' + v.v + ' with the customer before marking it customer approved');
         if (v.final) return v;
         const cur = DB.versions.find((x) => x.model === v.model && x.final);
+        // Replacing a final that belongs to someone else's model is theirs to decide (and not ours to reveal).
+        if (cur && cur.id !== v.id) { const co = requestOfVersion(DB.requests, cur); if (!co || !canCost(u, co)) throw new ApiError(403, 'Another costing engineer holds the customer-approved version of this model; ask the Costing Manager'); }
         if (cur && !replace) throw new ApiError(409, 'v' + cur.v + ' is already the customer-approved version of ' + (modelFind(v.model)?.code ?? v.model) + '. Replace it with v' + v.v + '?');
         if (cur) { delete cur.final; audit(u.id, 'Replaced customer-approved v' + cur.v + ' with v' + v.v, v.req); }
         v.final = { by: u.id, t: nowStamp() };
-        const r = DB.requests.find((x) => x.id === v.req);
-        if (r) {
+        const r = owner;
+        {
           r.hist.push({ t: nowStamp(), who: u.id, a: 'Customer approved v' + v.v + ' (final)', n: cur ? 'Replaces v' + cur.v : '' });
           notify([r.kam ?? '', r.lead ?? '', r.assignee ?? ''].filter((p) => p && own(PEOPLE, p)), { kind: 'quote', title: 'Customer approved: ' + modelCode(r) + ' v' + v.v, body: u.name + ' marked v' + v.v + ' as the customer-approved (final) version.', rm: r.id });
         }
@@ -1310,23 +1324,27 @@ export function createMockClient(opts: MockOptions = {}): ApiClient & { _db(): D
     fetchBomFromSap: () =>
       call('POST', '/api/bom-master/sap-sync', () => {
         const u = allow('bomMaster:write', 'Only the costing team fetches the BOM Master from SAP');
-        const res = mergeSapFetch(DB.bomMaster, sapBomRows(), u.id, nowStamp());
+        let res: FetchResult;
+        try { res = mergeSapFetch(DB.bomMaster, sapBomRows(), u.id, nowStamp()); }
+        catch (e) { if (e instanceof BomFetchError) throw new ApiError(409, e.message); throw e; }
         DB.bomMaster = res.state;
-        audit(u.id, 'Fetched the BOM Master from SAP', res.added + ' new, ' + res.changed + ' changed in SAP, ' + res.conflicts + ' corrections to recheck, ' + res.gone + ' no longer in SAP');
+        audit(u.id, 'Fetched the BOM Master from SAP', res.added + ' new, ' + res.changed + ' changed in SAP, ' + res.conflicts + ' corrections to recheck, ' + res.gone + ' no longer in SAP' + (res.skippedBlank + res.duplicates.length ? ', ' + (res.skippedBlank + res.duplicates.length) + ' SAP rows skipped' : ''));
         const { state: _s, ...counts } = res; // eslint-disable-line @typescript-eslint/no-unused-vars
         return { view: bomView(), ...counts };
       }, 900),
 
     saveBomCell: (item, col, value) =>
-      call('PATCH', '/api/bom-master/' + encodeURIComponent(String(item).slice(0, 60)), () => {
+      call('PATCH', '/api/bom-master/' + encodeURIComponent(typeof item === 'string' ? item.slice(0, 60) : ''), () => {
         const u = allow('bomMaster:write', 'Only the costing team corrects the BOM Master');
+        if (typeof item !== 'string' || typeof col !== 'string') throw new ApiError(400, 'Send the item number and the column');
         const before = DB.bomMaster;
         try { DB.bomMaster = applyBomEdit(DB.bomMaster, item, col, value, u.id, nowStamp()); }
         catch (e) { if (e instanceof BomEditError) throw new ApiError(e.status, e.message); throw e; }
         const row = DB.bomMaster.rows.find((r) => r.id === item)!;
         const last = DB.bomMaster.log[0];
-        if (DB.bomMaster !== before) audit(u.id, (last.kind === 'revert' ? 'Reverted to SAP: ' : last.kind === 'keep' ? 'Kept BOM Master correction after a SAP change: ' : 'Corrected BOM Master: ') + (BOM_COLUMNS.find((c) => c.key === col)?.label ?? col), item);
-        return row;
+        const changed = DB.bomMaster !== before;
+        if (changed) audit(u.id, (last.kind === 'revert' ? 'Reverted to SAP: ' : last.kind === 'keep' ? 'Kept BOM Master correction after a SAP change: ' : 'Corrected BOM Master: ') + (BOM_COLUMNS.find((c) => c.key === col)?.label ?? col), item);
+        return { row, entry: changed ? last : null };
       }, 160),
 
     resetDemo: () =>

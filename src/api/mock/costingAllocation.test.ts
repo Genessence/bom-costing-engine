@@ -47,7 +47,8 @@ describe('Costing Manager permissions', () => {
     expect(seesRequest(mgr, { coster: 'harpreet' })).toBe(true);
     expect(seesRequest(saurabh, { coster: 'harpreet' })).toBe(false);
     expect(seesRequest(saurabh, { coster: 'saurabh' })).toBe(true);
-    expect(canCost(mgr, { coster: null })).toBe(true); // he may take an unallocated one
+    expect(canCost(mgr, { coster: null })).toBe(false); // he takes one only by keeping it (allocating to himself)
+    expect(canCost(mgr, { coster: 'vivek' })).toBe(true);
     expect(canCost(mgr, { coster: 'harpreet' })).toBe(false); // watches it read-only
     expect(canCost(saurabh, { coster: null })).toBe(false);
     expect(needsCostingOwner({ coster: null, status: 'APPROVED' })).toBe(true);
@@ -127,17 +128,63 @@ describe('costing allocation', () => {
     expect((await api.requests()).some((r) => r.id === SAURABHS)).toBe(false);
     await api.login('vivek');
     expect((await api.allocateCosting(SAURABHS, 'vivek')).hist.at(-1)).toMatchObject({ a: 'Kept for costing' });
-    // Opening the workbench on an unallocated model makes it his.
-    const taken = await api.startCosting(APPROVED, 'AICM');
-    expect(taken).toMatchObject({ status: 'COSTING', coster: 'vivek' });
-    expect(taken.hist.some((h) => h.a === 'Kept for costing')).toBe(true);
+    // Opening or costing an unallocated model never takes it: he keeps it explicitly first.
+    await expect(api.startCosting(APPROVED, 'AICM')).rejects.toMatchObject({ status: 403 });
+    const still = (await api.requests()).find((r) => r.id === APPROVED)!;
+    expect([still.status, still.coster ?? null]).toEqual(['APPROVED', null]);
+    await api.allocateCosting(APPROVED, 'vivek');
+    expect(await api.startCosting(APPROVED, 'AICM')).toMatchObject({ status: 'COSTING', coster: 'vivek' });
   });
 
-  it('a failed costing write does not claim an unallocated model', async () => {
+  it('costing writes on an unallocated model are refused, and price saves are all-or-nothing', async () => {
     const api = mk();
     await api.login('vivek');
-    await expect(api.saveCostEntries(APPROVED, { cpCost: { nope: 1 } })).rejects.toMatchObject({ status: 404 });
+    await expect(api.saveCostEntries(APPROVED, {})).rejects.toMatchObject({ status: 403 });
     expect((await api.requests()).find((r) => r.id === APPROVED)!.coster ?? null).toBeNull();
+    // the manager may still ask R&D for a spec change before allocating (it is a message, not costing work)
+    expect((await api.requestSpecChange(APPROVED, { key: 'noise', text: 'Please confirm the noise level' })).remarks.at(-1)!.change).toBe(true);
+    await api.allocateCosting(APPROVED, 'vivek');
+    const r = (await api.requests()).find((x) => x.id === APPROVED)!;
+    const cid = r.changes[0]?.id;
+    if (cid) {
+      await expect(api.saveCostEntries(APPROVED, { cpCost: { [cid]: 123 }, partPrice: { nope: 5 } })).rejects.toMatchObject({ status: 404 });
+      expect((await api.requests()).find((x) => x.id === APPROVED)!.changes[0].cost ?? null).toBeNull(); // nothing half-written
+    }
+  });
+
+  it('a quote or final on someone else\'s model is refused, also for archived and seeded versions (security review)', async () => {
+    const api = mk();
+    await api.login('vivek');
+    const all = await api.versions();
+    const harpreets = all.find((v) => v.model === 'M-LG24' && v.v === 2)!; // REQ-2512-010, costed by Harpreet
+    await expect(api.markFinal(harpreets.id, true)).rejects.toMatchObject({ status: 403 });
+    await expect(api.sendMail(harpreets.id, { to: ['buyer@customer.example'], cc: [] })).rejects.toMatchObject({ status: 403 });
+    const archived = all.find((v) => v.req === 'REQ-2506-003')!; // no request in the system
+    await expect(api.sendMail(archived.id, { to: ['buyer@customer.example'], cc: [] })).rejects.toMatchObject({ status: 409 });
+    // Harpreet marks his VL18 v3 final; Saurabh cannot replace it from his own VL18 version, nor learn about it.
+    await api.login('harpreet');
+    const v3 = (await api.versions()).find((v) => v.model === 'M-VL18' && v.v === 3)!;
+    await api.markFinal(v3.id);
+    await api.login('saurabh');
+    const mine = (await api.versions()).filter((v) => v.model === 'M-VL18');
+    expect(mine.map((v) => v.v)).toEqual([2]); // only REQ-2509-007's quote
+    const err = await api.markFinal(mine[0].id, true).catch((e: Error & { status: number }) => e);
+    expect(err).toMatchObject({ status: 403 });
+    expect(String((err as Error).message)).not.toMatch(/v3/);
+    // his request does not show other people's shares or finals of the same model
+    const r = (await api.requests()).find((x) => x.id === 'REQ-2509-007-M1')!;
+    expect((r.shared ?? []).map((x) => x.v)).toEqual([2]);
+    expect(r.final).toBeUndefined();
+  });
+
+  it('after a reallocation the previous person loses the model\'s notifications; a Costing Team member sees requests they logged', async () => {
+    const api = mk();
+    await api.login('vivek');
+    await api.allocateCosting(SAURABHS, 'harpreet');
+    await api.login('saurabh');
+    expect((await api.notifications()).some((n) => n.rm === SAURABHS && n.kind !== 'allocate')).toBe(false);
+    const g = await api.createRequest({ brand: 'Voltas', summary: 'Quick check from Costing', head: 'navdeep', due: '2026-12-20', priority: 'Low' });
+    expect((await api.customerRequests()).some((x) => x.id === g.id)).toBe(true);
   });
 
   it('spec-change emails and remarks go to the person costing the model and the manager, not the whole team', async () => {

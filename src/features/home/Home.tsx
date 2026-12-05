@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Avatar, BrandDot, Loaded, person, StatusPill } from '../../components/ui';
 import { LineChart } from '../../components/charts/LineChart';
 import { quoteModel } from '../../domain/engine';
@@ -136,7 +136,7 @@ function CostingWorkload({ reqs }: { reqs: Request[] }) {
   const of = (id: string, st: Status) => open.filter((r) => r.coster === id && r.status === st).length;
   return (
     <div className="panel">
-      <div className="panel-h"><h3>Costing team workload</h3><span className={'chip ' + (toAllocate ? 'warn' : 'mint')}>{toAllocate} to allocate</span></div>
+      <div className="panel-h"><h3>Costing team workload</h3>{toAllocate ? <Link className="chip warn" to="/requests?f=alloc">{toAllocate} to allocate</Link> : <span className="chip mint">0 to allocate</span>}</div>
       <div className="panel-b" style={{ overflowX: 'auto' }}>
         <table className="tbl"><thead><tr><th>Person</th><th className="r">Not started</th><th className="r">Costing</th><th className="r">Ready to send</th><th className="r">Sent</th></tr></thead><tbody>
           {COSTING_TEAM.map((id) => (

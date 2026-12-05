@@ -30,7 +30,7 @@ export function RequestList() {
   // ?coster=<id>: the Costing Manager's view of one person's models (from the workload table on Home).
   const [sp, setSp] = useSearchParams();
   const coster = mgr && COSTING_TEAM.includes(sp.get('coster') ?? '') ? sp.get('coster')! : null;
-  const filter: Filter = f === 'alloc' && !mgr ? 'all' : f;
+  const filter: Filter = sp.get('f') === 'alloc' && mgr ? 'alloc' : f === 'alloc' && !mgr ? 'all' : f;
 
   return (
     <Loaded state={state} text="Fetching requests">{() => {
@@ -46,7 +46,7 @@ export function RequestList() {
           <div className="row-x" style={{ marginBottom: 12 }}>
             <div className="seg" role="group" aria-label="Filter requests">
               {([['all', 'All'], ['mine', 'Needs my action'], ...(mgr ? [['alloc', 'To allocate']] : []), ['open', 'Open'], ['sent', 'Sent']] as [Filter, string][]).map(([k, l]) => (
-                <button key={k} className={filter === k ? 'on' : ''} aria-pressed={filter === k} onClick={() => setF(k)}>{l}</button>
+                <button key={k} className={filter === k ? 'on' : ''} aria-pressed={filter === k} onClick={() => { setF(k); if (sp.get('f')) setSp((p) => { const n = new URLSearchParams(p); n.delete('f'); return n; }); }}>{l}</button>
               ))}
             </div>
             {coster ? <span className="chip">Costing: {person(coster).name} <button className="icon-btn" style={{ marginLeft: 4 }} aria-label={'Show everyone, not only ' + person(coster).name} onClick={() => setSp((p) => { const n = new URLSearchParams(p); n.delete('coster'); return n; })}>×</button></span> : null}
@@ -69,6 +69,7 @@ export function RequestList() {
                   <td className="r small">{due}</td>
                 </tr>); })}
             </tbody></table>
+            {!list.length ? <div className="empty">{filter === 'alloc' ? 'Nothing to allocate: every approved model has someone costing it.' : coster ? 'No requests with ' + person(coster).name + ' for this filter.' : 'No requests for this filter.'}</div> : null}
           </div></div>
           {drawer ? <NewRequestDrawer onClose={() => setDrawer(false)} /> : null}
         </>

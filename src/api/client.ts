@@ -64,7 +64,8 @@ export interface SaveVersionInput {
 export interface NewScenarioInput { name: string; pct: SimPct; models: string[] }
 /** The BOM Master as served: SAP's columns, every row (SAP value + correction per cell) and the edit history. */
 export interface BomMasterView { columns: BomColumn[]; rows: BomRow[]; lastFetch: string | null; lastFetchBy: string | null; log: BomEdit[]; /** Running on the made-up sample, not Amber's SAP rows. */ sample: boolean }
-export interface BomFetchResult { view: BomMasterView; added: number; changed: number; conflicts: number; gone: number; back: number }
+export interface BomFetchResult { view: BomMasterView; added: number; changed: number; conflicts: number; gone: number; back: number; caughtUp: number; skippedBlank: number; duplicates: string[] }
+export interface BomCellSaved { row: BomRow; /** The history entry written, or null when nothing changed. */ entry: BomEdit | null }
 export interface ModelMaster { models: Model[]; timelines: Record<string, Milestone[]> }
 
 export interface ApiClient {
@@ -122,7 +123,7 @@ export interface ApiClient {
   /** POST /api/bom-master/sap-sync — fetch the BOM items from SAP again. Corrections are never overwritten (Costing) */
   fetchBomFromSap(): Promise<BomFetchResult>;
   /** PATCH /api/bom-master/:item — correct one cell; SAP's value is kept beside it. Back to SAP's value = revert (Costing) */
-  saveBomCell(item: string, col: string, value: string): Promise<BomRow>;
+  saveBomCell(item: string, col: string, value: string): Promise<BomCellSaved>;
   /** PUT /api/requests/:id/spec (assigned R&D only; writes the spec log) */
   saveSpec(id: string, patch: SpecPatch): Promise<Request>;
   /** PUT /api/requests/:id/spec/internal (Costing only; the internal costing summary rows) */

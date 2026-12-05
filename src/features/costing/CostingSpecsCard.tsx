@@ -29,7 +29,7 @@ const DRIVES: Record<string, (l: CostLine) => boolean> = {
 export function CostingSpecsCard({ x, c }: { x: Request; c: Q }) {
   const { refresh } = useSession();
   const user = useUser();
-  const mayAsk = canCost(user, x);
+  const mayAsk = canCost(user, x) || (user.role === 'costmgr' && !x.coster);
   const toast = useToast();
   const [edit, setEdit] = useState<string | null>(null);
   const [val, setVal] = useState('');
@@ -82,7 +82,7 @@ export function CostingSpecsCard({ x, c }: { x: Request; c: Q }) {
           {r.overridden && edit !== r.id ? <span className="cs2-sub">Spec rows give: {r.auto}</span> : null}
           {issue ? <span className="cs2-issue" role="note">{issue}</span> : null}
         </div>
-        <span className="cs2-drive num">{d != null ? fmt.inr(d) : ''}</span>
+        <span className="cs2-drive num">{d != null ? <><span className="sr-only">Drives </span>{fmt.inr(d)}</> : ''}</span>
         <span className="cs2-act">
           {edit !== r.id && mayAsk ? <button id={'cs-rq-' + r.id} className="btn sm ghost cs2-rq" onClick={() => { setEdit(r.id); setVal(''); }}>Request change<span className="sr-only"> from R&amp;D: {r.label}</span></button> : null}
           <Link className="icon-btn" to={'/spec/' + x.id + '?cell=' + encodeURIComponent(r.source[0])} aria-label={'Open ' + specLabel(r.source[0]) + ' in the spec (read-only)'} title={'Built from ' + r.source.map(specLabel).join(', ') + ' (read-only)'}>↗</Link>
@@ -98,7 +98,7 @@ export function CostingSpecsCard({ x, c }: { x: Request; c: Q }) {
           <h4 id={hid}>{unit === 'IDU' ? 'IDU (indoor unit)' : 'ODU (outdoor unit)'}</h4>
           {n ? <span className="cs2-side-n">{n} to check</span> : null}
           <span className="spacer"></span>
-          <span className="small muted num" title={'Material cost of the ' + unit + ' in this quote'}>{fmt.inr(unitTotal(unit))}</span>
+          <span className="small muted num">Material {fmt.inr(unitTotal(unit))}</span>
         </header>
         {shown.length ? <ul className="cs2-list">{shown.map(row)}</ul> : <p className="small muted cs2-none">Nothing to check on the {unit}.</p>}
       </section>

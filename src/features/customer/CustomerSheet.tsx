@@ -9,6 +9,7 @@ import { downloadStyledXlsx } from '../../lib/styledXlsx';
 import { getLayout } from '../../domain/amber/layout';
 import { fmt } from '../../domain/format';
 import { canCost, canOpen } from '../../domain/permissions';
+import { requestOfVersion } from '../../domain/requests';
 import { person } from '../../components/ui';
 
 import type { Version } from '../../domain/types';
@@ -31,9 +32,10 @@ function Sheet({ v }: { v: Version }) {
   const u = useUser();
   const { refresh, data } = useSession();
   // Only whoever the model is allocated to sends it; the Costing Manager follows the others read-only.
-  const rq = data.requests.find((r) => r.id === v.req);
+  const rq = requestOfVersion(data.requests, v);
   const mayCost = canOpen(u.role, 'costing');
-  const maySend = mayCost && (!rq || canCost(u, rq));
+  // Fail closed: a version with no request (an archived quote) cannot be sent from here.
+  const maySend = mayCost && !!rq && canCost(u, rq);
   const toast = useToast();
   const [view, setView] = useUiState<'customer' | 'internal'>('custView', () => 'customer');
   const [to, setTo] = useState<string[]>(v.sentTo ? v.sentTo.split(/,\s*/) : []);
@@ -108,7 +110,7 @@ function Sheet({ v }: { v: Version }) {
                   : <><span className="small muted">Sent from the system and logged against {v.req}.</span><span className="spacer"></span><button className="btn primary" onClick={send} disabled={sending}>{busyLabel(sending, 'Send to customer', 'Sending')}</button></>}
               </div>
             </div>
-          ) : <div className="note">{mayCost && rq ? 'Read-only: ' + person(rq.coster).name + ' sends this quotation (the model is allocated to them).' : 'Only the costing team can send quotations.'}</div>}
+          ) : <div className="note">{mayCost && rq ? 'Read-only: ' + (rq.coster ? person(rq.coster).name + ' sends this quotation (the model is allocated to them).' : 'allocate this model before sending its quotation.') : mayCost ? 'An archived quote: it has no request in the system, so it cannot be sent again from here.' : 'Only the costing team can send quotations.'}</div>}
           <div className="panel"><div className="panel-h"><h3>Removed for the customer</h3><span className="chip warn">{hidden.length} rows</span></div>
             <div className="panel-b small">{hidden.map((x) => x.label).join(', ')}. The change point and new part lists are never sent either.</div></div>
         </div>

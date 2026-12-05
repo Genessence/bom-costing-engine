@@ -33,6 +33,12 @@ async function fillLike(api: ReturnType<typeof mk>, rm: string, modelId: string)
 
 const mk = () => createMockClient({ db: freshDB(), persist: false, latency: () => 0 });
 
+/** The Costing Manager keeps a model (allocates it to himself) and starts costing it. */
+async function keepAndStart(api: ReturnType<typeof mk>, id: string, src: 'AICM' | 'Manual') {
+  await api.allocateCosting(id, 'vivek');
+  return api.startCosting(id, src);
+}
+
 describe('criteria master data', () => {
   it('every seeded model is tagged with every criterion, from active values', () => {
     const db = freshDB();
@@ -155,7 +161,7 @@ describe('reference model optional, prefill from a reference', () => {
     await api.login('navdeep');
     expect((await api.decide(r.id, true, '')).status).toBe('APPROVED');
     await api.login('vivek');
-    await api.startCosting(r.id, 'AICM');
+    await keepAndStart(api, r.id, 'AICM');
     const v = await saveAtServerTotal(api, r.id);
     expect(v).toMatchObject({ v: 1, model: r.model });
     expect(v.total).toBeGreaterThan(10000);
@@ -373,7 +379,7 @@ async function newModelAtCosting(api: ReturnType<typeof mk>) {
   await api.login('navdeep');
   await api.decide(r.id, true, '');
   await api.login('vivek');
-  await api.startCosting(r.id, 'AICM');
+  await keepAndStart(api, r.id, 'AICM');
   return r.id;
 }
 
@@ -511,19 +517,21 @@ describe('versions shared with the customer, customer-approved final', () => {
     const vs = (await api.versions()).filter((v) => v.model === 'M-DK18').sort((a, b) => a.v - b.v);
     expect(vs.every((v) => v.shares?.length === 1)).toBe(true);
     expect((await api.markFinal(vs[2].id)).final?.by).toBe('vivek');
-    await expect(api.markFinal(vs[1].id)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/v3 is already .*Replace it with v2/) });
-    await api.markFinal(vs[1].id, true);
+    // v2 is an archived quote with no request in the system: nothing can be done on it.
+    await expect(api.markFinal(vs[1].id)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/archived/) });
+    await expect(api.markFinal(vs[0].id)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/v3 is already .*Replace it with v1/) });
+    await api.markFinal(vs[0].id, true);
     const after = (await api.versions()).filter((v) => v.model === 'M-DK18');
-    expect(after.filter((v) => v.final).map((v) => v.v)).toEqual([2]);
+    expect(after.filter((v) => v.final).map((v) => v.v)).toEqual([1]);
     // A version that was never shared can't be final.
     const draft = await saveAtServerTotal(api, 'REQ-2611-017-M1');
     await expect(api.markFinal(draft.id)).rejects.toMatchObject({ status: 409 });
     // Every role sees the final on the request and in the activity log, without prices.
     await api.login('vivek_kam');
     const r = (await api.requests()).find((x) => x.id === 'REQ-2611-014-M1')!;
-    expect(r.final).toMatchObject({ v: 2 });
+    expect(r.final).toMatchObject({ v: 1 });
     const act = await api.activity({ model: 'M-DK18', kinds: ['final'] });
-    expect(act.map((e) => e.title)).toEqual(['v2 customer approved (final)']);
+    expect(act.map((e) => e.title)).toEqual(['v1 customer approved (final)']);
     expect(JSON.stringify(act)).not.toMatch(/₹/);
   });
 });
@@ -591,7 +599,7 @@ describe('reopen for customer changes', () => {
     const mail = (await api.outbox()).find((m) => m.rm === id && m.kind === 'spec-change')!;
     expect(mail.body).toMatch(new RegExp('Rev ' + n + ' \\(after the reopen'));
     expect(mail.body).toMatch(/Indoor Noise: .* → 38/);
-    await api.startCosting(id, 'AICM');
+    await keepAndStart(api, id, 'AICM');
     const v = await saveAtServerTotal(api, id, { period: 'Q1 2027' });
     expect(v.v).toBe(4);
     const now = (await api.versions()).filter((x) => x.model === 'M-DK18' && x.v < 4).map((x) => JSON.stringify(x));
@@ -658,7 +666,7 @@ describe('final click-through (27 Nov review, steps 1–8)', () => {
     await expect(api.saveSpec(m1.id, { fields: { noise: '30' } })).rejects.toMatchObject({ status: 403 });
     await expect(api.saveInternal(m1.id, { iEva: 'x' })).rejects.toMatchObject({ status: 403 });
     await api.requestSpecChange(m1.id, { key: 'cdWall', text: 'Please confirm the condenser wall' });
-    await api.startCosting(m1.id, 'AICM');
+    await keepAndStart(api, m1.id, 'AICM');
     expect((await api.saveCostEntries(m1.id, { partPrice: { 'NP-1': 640 } })).parts[0]).toMatchObject({ price: 640, priceBy: 'vivek' });
     const adj = await api.saveAdjustment({ component: 'CC-CP', dir: 'up', unit: 'pct', amount: 4, from: '2027-01', to: '2027-03', reason: 'GMCC increase' });
     expect((await api.adjustments()).impacts.find((i) => i.id === adj.id)!.models).toBeGreaterThan(5);
@@ -674,7 +682,7 @@ describe('final click-through (27 Nov review, steps 1–8)', () => {
     await api.login('navdeep');
     await api.decide(m1.id, true, '');
     await api.login('vivek');
-    await api.startCosting(m1.id, 'AICM');
+    await keepAndStart(api, m1.id, 'AICM');
     const v2 = await saveAtServerTotal(api, m1.id, { period: 'Q1 2027' });
     await api.sendMail(v2.id, { to: ['buyer@voltas.example'], cc: [] });
     expect((await api.markFinal(v2.id)).final).toBeTruthy();
@@ -754,7 +762,7 @@ describe('quality review fixes', () => {
     const api = mk();
     await api.login('vivek');
     const id = 'REQ-2611-017-M1';
-    await api.startCosting(id, 'AICM').catch(() => undefined);
+    await keepAndStart(api, id, 'AICM').catch(() => undefined);
     const v1 = await saveAtServerTotal(api, id, { period: 'Q4 2026' });
     await api.saveAdjustment({ component: 'CC-CP', dir: 'up', unit: 'pct', amount: 4, from: '2027-01', to: '2027-03', reason: 'GMCC' });
     const v2 = await saveAtServerTotal(api, id, { period: 'Q1 2027' });

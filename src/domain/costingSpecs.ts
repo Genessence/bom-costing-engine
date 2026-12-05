@@ -118,10 +118,11 @@ export function costingSpecSides(s: Spec): CsSides {
     k: 'iCtl', id: 'iCtlIdu', label: 'IDU Controller', auto: or(iduText), value: or(iduText), overridden: false,
     placeholder: isPlaceholder(iduText) || /\bTBD\b/.test(iduText), source: ['ctlIduDesc', 'ctlIduMake', 'ctlIduPc'],
   };
-  // Amber's Controller row: stored (overridden) text wins; else the ODU board, else the IDU board (the sheet's rule).
-  const oduVal = ctl.overridden ? ctl.value : or(oduText || iduText);
+  // Amber's Controller row: a stored (overridden) text wins; else the ODU board only. The sheet's "else the IDU board"
+  // rule is for its single export row; under an ODU label it would hide a missing ODU controller.
+  const oduVal = ctl.overridden ? ctl.value : or(oduText);
   const oduCtl: CsRow = {
-    ...ctl, id: 'iCtlOdu', label: 'ODU Controller', value: oduVal, auto: or(oduText || iduText),
+    ...ctl, id: 'iCtlOdu', label: 'ODU Controller', value: oduVal, auto: or(oduText),
     placeholder: isPlaceholder(oduVal) || /\bTBD\b/.test(oduVal), source: ['ctlOduDesc', 'ctlOduMake', 'ctlOduPc'],
   };
   return {

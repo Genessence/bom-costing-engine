@@ -42,8 +42,9 @@ export interface BomRow {
   /** False once a fetch from SAP no longer returns this item. */
   inSap: boolean;
 }
-/** fix: corrected; revert: back to SAP's value; keep: a correction confirmed after SAP's own value changed. */
-export interface BomEdit { t: string; who: string; id: string; col: string; from: string; to: string; kind: 'fix' | 'revert' | 'keep' }
+/** fix: corrected; revert: back to SAP's value; keep: a correction confirmed after SAP's own value changed;
+ *  sap: SAP itself now says what the correction said, so the correction is no longer needed (logged on a fetch). */
+export interface BomEdit { t: string; who: string; id: string; col: string; from: string; to: string; kind: 'fix' | 'revert' | 'keep' | 'sap' }
 export interface BomMasterState {
   rows: BomRow[];
   lastFetch: string | null;
@@ -65,7 +66,14 @@ export function cellState(r: BomRow, col: string): CellState {
 
 const clean = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String(v)).replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_CELL);
 
-export interface FetchResult { state: BomMasterState; added: number; changed: number; conflicts: number; gone: number; back: number }
+export interface FetchResult {
+  state: BomMasterState; added: number; changed: number; conflicts: number; gone: number; back: number;
+  /** Corrections SAP has caught up with (SAP now holds the corrected value): removed, logged. */
+  caughtUp: number;
+  /** SAP rows that could not be taken: no item number, or an item number already seen in this fetch. */
+  skippedBlank: number; duplicates: string[];
+}
+export class BomFetchError extends Error {}
 /**
  * Merge a fetch from SAP. New items are added in SAP's order; SAP values are refreshed; corrections are kept as they
  * are (a correction whose SAP value changed becomes a conflict); items SAP no longer returns stay, flagged.
@@ -75,12 +83,17 @@ export function mergeSapFetch(prev: BomMasterState, incoming: SapBomRow[], who: 
   const byId = new Map(prev.rows.map((r) => [r.id, r]));
   const seen = new Set<string>();
   const rows: BomRow[] = [];
-  let added = 0, changed = 0, conflicts = 0, back = 0;
+  const log: BomEdit[] = [];
+  const duplicates: string[] = [];
+  let added = 0, changed = 0, conflicts = 0, back = 0, caughtUp = 0, skippedBlank = 0;
+  // An empty answer is a failed export, not "every item left SAP": refuse it rather than flag the whole sheet.
+  if (!Array.isArray(incoming) || !incoming.some((raw) => raw && clean(raw[BOM_ID_COLUMN]))) throw new BomFetchError('SAP returned no BOM rows; nothing was changed. Try the fetch again.');
   incoming.forEach((raw) => {
     const sap: Record<string, string> = {};
-    BOM_COLUMNS.forEach((c) => { sap[c.key] = clean(raw[c.key]); });
+    BOM_COLUMNS.forEach((c) => { sap[c.key] = clean(raw?.[c.key]); });
     const id = sap[BOM_ID_COLUMN];
-    if (!id || seen.has(id)) return;
+    if (!id) { skippedBlank++; return; }
+    if (seen.has(id)) { if (!duplicates.includes(id)) duplicates.push(id); return; }
     seen.add(id);
     const old = byId.get(id);
     if (!old) { added++; rows.push({ id, n: rows.length, sap, fix: {}, inSap: true }); return; }
@@ -88,6 +101,9 @@ export function mergeSapFetch(prev: BomMasterState, incoming: SapBomRow[], who: 
     const diff = BOM_COLUMNS.some((c) => (old.sap[c.key] ?? '') !== sap[c.key]);
     if (diff) changed++;
     const r: BomRow = { ...old, n: rows.length, sap, inSap: true, fix: { ...old.fix } };
+    Object.entries(r.fix).forEach(([k, f]) => {
+      if (sap[k] === f.value) { delete r.fix[k]; caughtUp++; log.push({ t, who, id, col: k, from: f.value, to: f.value, kind: 'sap' }); }
+    });
     if (Object.keys(r.fix).some((k) => cellState(r, k) === 'conflict' && cellState(old, k) !== 'conflict')) conflicts++;
     rows.push(r);
   });
@@ -97,7 +113,7 @@ export function mergeSapFetch(prev: BomMasterState, incoming: SapBomRow[], who: 
     if (r.inSap) gone++;
     rows.push({ ...r, n: rows.length, inSap: false });
   });
-  return { state: { ...prev, rows, lastFetch: t, lastFetchBy: who }, added, changed, conflicts, gone, back };
+  return { state: { ...prev, rows, lastFetch: t, lastFetchBy: who, log: [...log, ...prev.log] }, added, changed, conflicts, gone, back, caughtUp, skippedBlank, duplicates };
 }
 
 export class BomEditError extends Error {
@@ -110,18 +126,24 @@ export function applyBomEdit(prev: BomMasterState, id: string, col: string, raw:
   if (!c) throw new BomEditError(400, 'Unknown column');
   if (c.id) throw new BomEditError(400, c.label + ' is SAP\'s key for the row and cannot be corrected here');
   if (typeof raw !== 'string') throw new BomEditError(400, 'A cell value is text');
-  if (raw.length > 1000) throw new BomEditError(400, 'Up to ' + MAX_CELL + ' characters');
+  if (raw.length > MAX_CELL) throw new BomEditError(400, 'Up to ' + MAX_CELL + ' characters');
   const value = clean(raw);
   const i = prev.rows.findIndex((r) => r.id === id);
   if (i < 0) throw new BomEditError(404, 'No item ' + String(id).slice(0, 40) + ' in the BOM Master');
   const r = prev.rows[i];
   const from = cellValue(r, col);
   const sapV = r.sap[col] ?? '';
+  // Back to SAP's value is a revert, also on a conflicted cell whose correction equals SAP's new value.
+  if (value === sapV && r.fix[col]) {
+    const fix = { ...r.fix }; delete fix[col];
+    const rows = prev.rows.slice(); rows[i] = { ...r, fix };
+    return { ...prev, rows, log: [{ t, who, id, col, from, to: value, kind: 'revert' } as BomEdit, ...prev.log] };
+  }
   if (value === from) {
     if (cellState(r, col) !== 'conflict') return prev;
     const rows = prev.rows.slice();
     rows[i] = { ...r, fix: { ...r.fix, [col]: { ...r.fix[col], by: who, t, sapAtFix: sapV } } };
-    return { ...prev, rows, log: [{ t, who, id, col, from, to: value, kind: 'keep' } as BomEdit, ...prev.log].slice(0, 2000) };
+    return { ...prev, rows, log: [{ t, who, id, col, from, to: value, kind: 'keep' } as BomEdit, ...prev.log] };
   }
   const fix = { ...r.fix };
   const revert = value === sapV;
@@ -130,7 +152,7 @@ export function applyBomEdit(prev: BomMasterState, id: string, col: string, raw:
   const rows = prev.rows.slice();
   rows[i] = { ...r, fix };
   const entry: BomEdit = { t, who, id, col, from, to: value, kind: revert ? 'revert' : 'fix' };
-  return { ...prev, rows, log: [entry, ...prev.log].slice(0, 2000) };
+  return { ...prev, rows, log: [entry, ...prev.log] };
 }
 
 /** Excel-style column filter: the values ticked in the column's dropdown (null = no filter). '' stands for (Blanks). */
@@ -167,16 +189,18 @@ export function distinctValues(rows: BomRow[], col: string): string[] {
   const vs = [...new Set(rows.map((r) => cellValue(r, col).trim()))];
   return vs.filter(Boolean).sort(collator.compare).concat(vs.includes('') ? [''] : []);
 }
-export interface BomStats { rows: number; fixedCells: number; fixedRows: number; blankCells: number; conflicts: number; gone: number }
+export interface BomStats { rows: number; fixedCells: number; fixedRows: number; blankCells: number; blankRows: number; conflicts: number; conflictRows: number; gone: number }
 export function bomStats(rows: BomRow[]): BomStats {
-  let fixedCells = 0, fixedRows = 0, blankCells = 0, conflicts = 0, gone = 0;
+  let fixedCells = 0, fixedRows = 0, blankCells = 0, blankRows = 0, conflicts = 0, conflictRows = 0, gone = 0;
   rows.forEach((r) => {
     const n = Object.keys(r.fix).length;
     fixedCells += n; if (n) fixedRows++;
     if (!r.inSap) gone++;
-    BOM_COLUMNS.forEach((c) => { const st = cellState(r, c.key); if (st === 'blank') blankCells++; if (st === 'conflict') conflicts++; });
+    let b = 0, c2 = 0;
+    BOM_COLUMNS.forEach((c) => { const st = cellState(r, c.key); if (st === 'blank') b++; if (st === 'conflict') c2++; });
+    blankCells += b; conflicts += c2; if (b) blankRows++; if (c2) conflictRows++;
   });
-  return { rows: rows.length, fixedCells, fixedRows, blankCells, conflicts, gone };
+  return { rows: rows.length, fixedCells, fixedRows, blankCells, blankRows, conflicts, conflictRows, gone };
 }
 /** Excel column letters: 0 → A, 25 → Z, 26 → AA. */
 export function colLetter(i: number): string {

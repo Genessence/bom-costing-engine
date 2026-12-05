@@ -11,6 +11,12 @@ import { ratesFor, spikeFor, spikes } from '../../domain/pr';
 
 const PR_NOW = ratesFor(freshDB().prLines.filter((l) => l.pc.startsWith('CMP-')));
 const mk = () => createMockClient({ db: freshDB(), persist: false, latency: () => 0 });
+
+/** The Costing Manager keeps a model (allocates it to himself) and starts costing it. */
+async function keepAndStart(api: ReturnType<typeof mk>, id: string, src: 'AICM' | 'Manual') {
+  await api.allocateCosting(id, 'vivek');
+  return api.startCosting(id, src);
+}
 const vl = MODELS.find((m) => m.id === 'M-VL18')!;
 /** R&D fills a new model's spec with an existing model's customer rows (what "Fill spec from this model" does). */
 async function fillFrom(api: ReturnType<typeof mk>, rm: string, m: (typeof MODELS)[number]) {
@@ -118,7 +124,7 @@ describe('mock API', () => {
     await expect(api.decide(r.id, false, '')).rejects.toMatchObject({ status: 400 });
     expect((await api.decide(r.id, true, '')).status).toBe('APPROVED');
     await api.login('vivek');
-    expect((await api.startCosting(r.id, 'AICM')).status).toBe('COSTING');
+    expect((await keepAndStart(api, r.id, 'AICM')).status).toBe('COSTING');
     const cur = (await api.requests()).find((x) => x.id === r.id)!;
     const snap = freshDB().manual;
     const want = quote({ spec: cur.spec, changes: cur.changes, parts: cur.parts }, { snap, lpp: SAP_LPP, features: FEATURE_PRICES, pr: PR_NOW });
@@ -217,7 +223,7 @@ describe('mock API', () => {
     await api.login('navdeep');
     expect((await api.decide(r.id, true, '')).status).toBe('APPROVED');
     await api.login('vivek');
-    const cur = (await api.startCosting(r.id, 'AICM'));
+    const cur = (await keepAndStart(api, r.id, 'AICM'));
     const snap = freshDB().manual;
     const q = quote({ spec: cur.spec, changes: cur.changes, parts: cur.parts }, { snap, lpp: SAP_LPP, features: FEATURE_PRICES, pr: PR_NOW });
     const est = q.partRows.find((p) => p.id === 'n2')!;
@@ -476,6 +482,7 @@ describe('mock API', () => {
     const api = mk();
     await api.login('vivek');
     const dk = (await api.requests()).find((x) => x.id === 'REQ-2610-008-M1') ?? (await api.requests()).find((x) => x.changes.length && ['APPROVED', 'COSTING', 'COSTED', 'SENT'].includes(x.status))!;
+    if (!dk.coster) await api.allocateCosting(dk.id, 'vivek'); // costing work needs the model to be his
     const cid = dk.changes[0]?.id;
     if (cid) {
       expect((await api.saveCostEntries(dk.id, { cpCost: { [cid]: -300 } })).changes[0].cost).toBe(-300);

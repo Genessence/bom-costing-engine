@@ -187,7 +187,7 @@ function Bench({ x }: { x: Request }) {
           {ro ? null : <button className="btn primary" onClick={() => setDrawer(true)}>Save as version {vers.length + 1}</button>}
         </div>
       </div>
-      {ro ? <div className="note" role="status" style={{ marginBottom: 12 }}><b>Read-only.</b> This model is allocated to {person(x.coster).name} for costing. You see their prices and versions as they work; to take it over, reallocate it from <Link to={'/requests/' + x.id}>the request</Link>.</div> : null}
+      {ro ? <ReadOnlyNote x={x} /> : null}
 
       <CostingSpecsCard x={x} c={c} />
       {adjLines.length ? <div className="note" style={{ marginBottom: 12 }} role="status"><b>Critical-component adjustments for {pricePeriod}:</b> {adjLines.map((l) => l.name + ' ' + (l.adj!.delta < 0 ? '−' : '+') + fmt.inr(Math.abs(l.adj!.delta)) + ' (' + l.adj!.label + ')').join('; ')}. The LBP stays the base; the adjustment is shown separately and saved with the version.</div> : null}
@@ -420,7 +420,7 @@ function MoneyCell({ id, label, value, placeholder, autoFocus, suggest, onCommit
     setBusy(false);
     setErr(e);
   };
-  if (ro) return <span className="num" aria-label={label}>{value == null ? <span className="muted">—</span> : (value < 0 ? '−' : '') + fmt.inr(Math.abs(value))}</span>;
+  if (ro) return <span className="num"><span className="sr-only">{label}: </span>{value == null ? <span className="muted">—</span> : (value < 0 ? '−' : '') + fmt.inr(Math.abs(value))}</span>;
   return (
     <span className="money-cell">
       <input id={id} className={'cell num' + (value == null && suggest != null ? ' suggested' : '')} value={v} inputMode="decimal" aria-label={label}
@@ -494,4 +494,32 @@ function VersionList({ vers, onChanged }: { vers: Version[]; onChanged(): void }
       ))}</ul>
     </>
   );
+}
+
+/** Why the workbench is read-only, and (Costing Manager, unallocated model) the explicit way to take it. */
+function ReadOnlyNote({ x }: { x: Request }) {
+  const user = useUser();
+  const { refresh } = useSession();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const keep = async () => {
+    setBusy(true);
+    try {
+      await api.allocateCosting(x.id, user.id);
+      await api.startCosting(x.id, 'AICM');
+      await refresh('requests', 'audit');
+      toast('You are costing this model.');
+    } catch (e) { toast((e as Error).message, true); }
+    setBusy(false);
+  };
+  if (!x.coster && user.role === 'costmgr') {
+    return (
+      <div className="note warn-note row-x" role="note" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
+        <span style={{ flex: 1 }}><b>Not allocated yet.</b> You are looking at it read-only. Allocate it to the costing team, or keep it and cost it yourself.</span>
+        <Link className="btn sm" to={'/requests/' + x.id}>Allocate…</Link>
+        <button className="btn sm primary" disabled={busy} onClick={keep}>{busyLabel(busy, 'Keep it and start costing', 'Saving')}</button>
+      </div>
+    );
+  }
+  return <div className="note" role="note" style={{ marginBottom: 12 }}><b>Read-only.</b> {x.coster ? <>This model is allocated to {person(x.coster).name} for costing. You see their prices and versions as they work; to take it over, reallocate it from <Link to={'/requests/' + x.id}>the request</Link>.</> : 'This model is not allocated to you.'}</div>;
 }
